@@ -9,6 +9,7 @@
 *.out
 coverage/
 coverage.html
+out/
 
 # Dependency and tooling caches
 /vendor/

@@ -26,6 +26,8 @@ export function HeaderSearch() {
   const [expanded, setExpanded] = useState(false);
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const skipFocusOpen = useRef(false);
+  // Set when the phone field is closed by the user: the toggle gets the focus once it is visible again.
+  const restoreToggleFocus = useRef(false);
   // Where the caret goes once a text edit made from a star has rendered.
   const caret = useRef<number | null>(null);
   const [error, setError] = useState("");
@@ -46,7 +48,11 @@ export function HeaderSearch() {
     document.addEventListener("pointerdown", outside);
     return () => document.removeEventListener("pointerdown", outside);
   }, []);
-  useEffect(() => { if (expanded) input.current?.focus(); }, [expanded]);
+  useEffect(() => {
+    if (expanded) input.current?.focus();
+    // The toggle is display:none while the field is open, so it can only take the focus after the collapse rendered.
+    else if (restoreToggleFocus.current) { restoreToggleFocus.current = false; toggle.current?.focus(); }
+  }, [expanded]);
   useEffect(() => {
     if (caret.current === null) return;
     input.current?.setSelectionRange(caret.current, caret.current);
@@ -128,7 +134,7 @@ export function HeaderSearch() {
       e.preventDefault(); dismiss();
       // The focus returns to the input without reopening the results.
       skipFocusOpen.current = true; input.current?.focus(); skipFocusOpen.current = false;
-    } else if (expanded) { e.preventDefault(); setExpanded(false); toggle.current?.focus(); }
+    } else if (expanded) { e.preventDefault(); restoreToggleFocus.current = true; setExpanded(false); }
   };
   // Arrowing past the visible rows scrolls the results, so Enter never opens a title that is out of sight.
   useEffect(() => {
@@ -196,7 +202,7 @@ export function HeaderSearch() {
         {onlineLoading ? <span className="header-search-busy" role="img" aria-label="Searching online"><Spinner /></span>
           : query && <button type="button" className="clear-button" aria-label="Clear search" onClick={() => { changeQuery(""); input.current?.focus(); }}>×</button>}
       </div>
-      <button type="button" className="header-search-close ghost" data-testid="header-search-close" onClick={() => { finish(); toggle.current?.focus(); }}>Close</button>
+      <button type="button" className="header-search-close ghost" data-testid="header-search-close" onClick={() => { restoreToggleFocus.current = true; finish(); }}>Close</button>
     </div>
     <div className="sr-only" role="status" aria-live="polite">{announcement}</div>
     {showPanel && <div className="search-dropdown header-search-dropdown" data-testid="header-search-results" ref={results}

@@ -39,7 +39,7 @@ export function InstrumentView({ id }: { id: string }) {
       .catch((e: unknown) => {
         if (!active) return;
         const { status, code, message } = e as APIError;
-        // Only NOT_FOUND means "not yours"; an own title without any stored price history has its own code.
+        // NOT_FOUND is an unknown title; a stored title without any price history has its own code.
         setState(code === "NO_PRICE_HISTORY" ? { status: "empty", message } : status === 404 ? { status: "missing" } : { status: "error", message });
       });
     return () => { active = false; };
@@ -64,7 +64,7 @@ export function InstrumentView({ id }: { id: string }) {
       <Link href="/" className="back-link"><IconArrowLeft size={16} />All portfolios</Link>
       {account.error && <p className="error" role="alert">{account.error}</p>}
       {state.status === "loading" && <p className="muted" role="status">Loading chart…</p>}
-      {state.status === "missing" && <p className="error" role="alert" data-testid="instrument-not-found">This title is not in your portfolios.</p>}
+      {state.status === "missing" && <p className="error" role="alert" data-testid="instrument-not-found">Instrument not found.</p>}
       {state.status === "empty" && <p className="muted" role="status" data-testid="instrument-no-history">{state.message}</p>}
       {state.status === "error" && <p className="error" role="alert">Could not load the chart. {state.message}</p>}
       {state.status === "ready" && <Ready chart={state.chart} favorite={favorite} onToggle={() => void toggle()} starError={starError} />}

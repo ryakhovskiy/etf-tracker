@@ -16,18 +16,33 @@ type Props = {
   onRetry: () => void;
 };
 
+/** The quiet line under the refresh control: the last notice, or why Yahoo cannot be asked right now. */
+function refreshMessage(refresh: Summaries["refresh"] | undefined, notice: string) {
+  const blockedUntil = refresh?.yahoo.blockedUntil && Date.parse(refresh.yahoo.blockedUntil) > Date.now() ? refresh.yahoo.blockedUntil : null;
+  const unavailable = !!refresh && !refresh.yahoo.available && !blockedUntil;
+  const message = notice || (blockedUntil ? `Yahoo is cooling down until ${timeLabel(blockedUntil)}. Showing stored prices.` : unavailable ? "Yahoo is not available right now. Showing stored prices." : "");
+  return { message, cooling: !!blockedUntil };
+}
+
+/** Price refresh for a workspace without portfolios but with favorites: the strip's status and button, without its empty figures. */
+export function FavoritesRefresh({ data, updating, progress, notice, onRefresh }: Pick<Props, "data" | "updating" | "progress" | "notice" | "onRefresh">) {
+  const { message, cooling } = refreshMessage(data?.refresh, notice);
+  return <div className="summary-status favorites-refresh" data-testid="favorites-refresh">
+    {updating && <span className="summary-updating" role="status"><span className="spinner" aria-hidden="true" />Updating prices…{progress && progress.total > 0 ? ` ${progress.done}/${progress.total}` : ""}</span>}
+    {message && !updating && <p className="summary-note" role="status">{message}</p>}
+    <button type="button" className="summary-refresh" disabled={updating || cooling} onClick={onRefresh}>{updating ? "Updating…" : refreshLabel(data?.refresh?.estimate?.requests ?? 0)}</button>
+  </div>;
+}
+
 /** Combined figures of all portfolios, above the grid, with the price refresh status and control. */
 export function SummaryStrip({ hasFavorites = false, data, loading, failed, updating, progress, notice, onRefresh, onRetry }: Props) {
   const total = data?.total;
   const refresh = data?.refresh;
-  const blockedUntil = refresh?.yahoo.blockedUntil && Date.parse(refresh.yahoo.blockedUntil) > Date.now() ? refresh.yahoo.blockedUntil : null;
   // Only a known, running cooldown disables the button. "Unavailable" without a deadline (budget used up)
   // still allows a manual try: the server's gate answers YAHOO_UNAVAILABLE and no Yahoo call is made.
-  const yahooDown = !!blockedUntil;
-  const yahooUnavailable = !!refresh && !refresh.yahoo.available && !blockedUntil;
+  const { message, cooling: yahooDown } = refreshMessage(refresh, notice);
   const hasPositions = !!total && total.positionCount > 0;
   const canRefresh = hasPositions || hasFavorites;
-  const message = notice || (yahooDown ? `Yahoo is cooling down until ${timeLabel(blockedUntil!)}. Showing stored prices.` : yahooUnavailable ? "Yahoo is not available right now. Showing stored prices." : "");
   return <section className={`summary-strip tile${updating ? " is-updating" : ""}`} data-testid="portfolio-summary-strip" aria-label="All portfolios total" aria-busy={loading || updating}>
     {loading && !data ? <>
       <div className="summary-strip-main" aria-hidden="true"><span className="skeleton-line is-hero" /></div>

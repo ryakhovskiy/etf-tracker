@@ -180,3 +180,6 @@
   .favorites-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .favorite-tile { padding: 10px 12px; }
 }
+
+/* Price refresh for a workspace with favorites but no portfolio. */
+.favorites-refresh { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-end; margin: 0 0 12px; }

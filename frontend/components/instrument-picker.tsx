@@ -89,8 +89,9 @@ export function InstrumentPicker({ initial }: { initial: PortfolioDetail }) {
   // Arrowing past the visible options scrolls the dropdown (the focus stays in the input).
   useEffect(() => {
     if (showPanel && activeRow) scrollRowIntoView(dropdown.current, document.getElementById(optionId(activeRow.section, activeRow.row)));
+    // Rows arriving above the active one (a slow local answer after the online one) move it too, so the count is a dependency.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeKey, showPanel]);
+  }, [activeKey, showPanel, flat.length]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Escape") { if (showPanel) { e.preventDefault(); close(); } return; }

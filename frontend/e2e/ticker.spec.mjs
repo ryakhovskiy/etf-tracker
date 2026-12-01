@@ -166,11 +166,11 @@ test('loading resolves to cached chart points with a quiet Yahoo warning', async
   } finally { fixture.dispose(); }
 });
 
-test('a title outside the user portfolios shows a 404 state with a back link', async ({ page }) => {
+test('an unknown title shows a 404 state with a back link', async ({ page }) => {
   const fixture = await mockTicker(page, { status: 404 });
   try {
     await page.goto('/instruments/1');
-    await expect(page.getByTestId('instrument-not-found')).toHaveText(/not in your portfolios/i);
+    await expect(page.getByTestId('instrument-not-found')).toHaveText('Instrument not found.');
     await expect(page.getByTestId('instrument-price')).toHaveCount(0);
     await expect(markers(page)).toHaveCount(0);
     await assertNoOverflow(page, 'ticker 404');

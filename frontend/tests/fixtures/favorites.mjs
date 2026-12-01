@@ -40,7 +40,7 @@ export function favoritesAPI(initialIds = [1, 2]) {
         if (!favoriteInstruments.some(item => item.instrumentId === id)) return { status: 404, body: { error: { code: 'NOT_FOUND', message: 'Instrument not found.' } } };
         if (method === 'PUT' && !ids.includes(id)) ids.push(id);
         if (method === 'DELETE') ids = ids.filter(value => value !== id);
-        return method === 'DELETE' ? { status: 204 } : { status: 200, body: { instrumentId: id, position: ids.indexOf(id) } };
+        return method === 'DELETE' ? { status: 204 } : { status: 200, body: { instrumentId: id, position: ids.indexOf(id), favorite: response().favorites.find(item => item.instrumentId === id) } };
       }
       throw new Error(`Unexpected favorites fixture request: ${method} ${path}`);
     },

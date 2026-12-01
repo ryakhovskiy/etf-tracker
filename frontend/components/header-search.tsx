@@ -133,8 +133,9 @@ export function HeaderSearch() {
   // Arrowing past the visible rows scrolls the results, so Enter never opens a title that is out of sight.
   useEffect(() => {
     if (showPanel && activeRow) scrollRowIntoView(results.current, document.getElementById(rowId(activeRow.row)));
+    // Rows arriving above the active one (a slow local answer after the online one) move it too, so the count is a dependency.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeKey, showPanel]);
+  }, [activeKey, showPanel, flat.length]);
   const focusInput = () => { skipFocusOpen.current = true; input.current?.focus(); skipFocusOpen.current = false; };
   const moveRow = (direction: 1 | -1) => {
     if (!flat.length) return;

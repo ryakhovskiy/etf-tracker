@@ -114,6 +114,7 @@ export async function mockAPI(page, { loggedIn = true, routingContext = page, pr
     if (path === '/auth/refresh') return json({ error: { code: 'UNAUTHORIZED', message: 'Please sign in.' } }, 401);
     if (path === '/auth/logout') return json({ ok: true });
     if (method === 'GET') {
+      if (path === '/api/config/search') return json({ minQueryLength: 3, onlineDelayMs: 1000 });
       if (path === '/api/favorites') return json({ favorites: [] });
       if (path.startsWith('/api/dividend-sync-jobs/')) {
         const job = dividendJobs.get(path.slice('/api/dividend-sync-jobs/'.length));
@@ -138,6 +139,7 @@ export async function mockAPI(page, { loggedIn = true, routingContext = page, pr
       if (path.endsWith('/price-fetch/estimate')) return json({ requestsNeeded: 2, fresh: [], noSymbol: [], budget: { globalRemaining: 25, userRemaining: 10, nextSlotAt: '' }, provider: 'YAHOO', yahoo: { requests: 2, remaining: 10, noSymbol: [] }, realtime: { requests: 2, remaining: 10, noSymbol: [] }, eulerpool: { requests: 2, remaining: 10, noIsin: [] } });
       if (path === '/api/instruments/1/etf-profile') return json({ instrumentId: 1, isin: instruments[0].isin, etfCompany: 'HSBC Asset Management', trackingIndex: 'MSCI World', assetClass: 'Equity', domicile: 'Ireland', expenseRatio: '0.15', aumEur: '12500000000', dividendYield: '1.75', inceptionDate: '2010-12-08', currency: 'USD', website: 'https://example.invalid/etf', fetchedAt: '2026-11-12T12:00:00Z', stale: false });
       if (path === '/api/instruments/search') return json([{ id: 3, ticker: 'SAP.DE', name: 'SAP SE', type: 'STOCK', isin: 'DE0007164600', wkn: '716460', inPortfolio: false }]);
+      if (path === '/api/instruments/search/online') return json({ provider: 'YAHOO', results: [] });
     }
     if (method === 'POST' && path === '/api/price-refresh-jobs') return json({ started: false, reason: 'FRESH' });
     if (method === 'POST' && path === '/api/portfolios/1/dividend-sync') {

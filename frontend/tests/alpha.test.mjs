@@ -87,7 +87,7 @@ test('transaction fields expose their labels, price provenance and symbol action
  assert.ok(screen.getByRole('button',{name:'Link symbol'}));
 });
 test('keyword fallback is explicit and follows an unsuccessful OpenFIGI search',async t=>{
- const calls=[];t.mock.method(globalThis,'fetch',async(url)=>{calls.push(url);if(url.includes('/online'))return json({results:[]});if(url.includes('/search'))return json([]);throw new Error(`Unexpected ${url}`);});
+ const calls=[];t.mock.method(globalThis,'fetch',async(url)=>{if(url.endsWith('/api/config/search'))return json({minQueryLength:3,onlineDelayMs:10000});calls.push(url);if(url.includes('/online'))return json({results:[]});if(url.includes('/search'))return json([]);throw new Error(`Unexpected ${url}`);});
  render(React.createElement(InstrumentPicker,{initial:{id:1,name:'Test',itemCount:0,instrumentIds:[],itemLimit:30,createdAt:''}}));fireEvent.change(screen.getByRole('combobox'),{target:{value:'apple'}});await screen.findByText(/No results for/);assert.ok(screen.queryByRole('button',{name:'Try Alpha Vantage (1 request)'})===null);fireEvent.click(screen.getByRole('button',{name:'Search'}));fireEvent.click(await screen.findByRole('button',{name:'Try Alpha Vantage (1 request)'}));await waitFor(()=>assert.ok(calls.some(u=>u.includes('provider=av'))));
  fireEvent.change(screen.getByRole('combobox'),{target:{value:'US0378331005'}});await screen.findByText(/No results for/);fireEvent.click(screen.getByRole('button',{name:'Search'}));await waitFor(()=>assert.ok(calls.some(u=>u.includes('/online?q=US0378331005'))));assert.ok(screen.queryByRole('button',{name:'Try Alpha Vantage (1 request)'})===null);
 });

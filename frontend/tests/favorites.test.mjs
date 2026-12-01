@@ -101,10 +101,10 @@ test('missing quote, missing previous close and unavailable previous FX remain u
   assert.match(missing.getAttribute('aria-label'), /no price/i);
 });
 
-test('an empty favorites section points to Manage items', async t => {
+test('an empty favorites section points to workspace header search', async t => {
   mockFavorites(t, favoritesAPI([]));
   mount();
-  assert.match(text(await screen.findByTestId('favorites-empty')), /Star items under Manage items/);
+  assert.match(text(await screen.findByTestId('favorites-empty')), /Search for a title in the top bar and star it/);
   assert.equal(screen.queryAllByTestId('favorite-tile').length, 0);
 });
 

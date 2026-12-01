@@ -278,13 +278,13 @@ func (h *Handler) registerAlphaRoutes(mux *http.ServeMux) {
 		time.AfterFunc(time.Hour, func() { h.jobs.mu.Lock(); delete(h.jobs.entries, key); h.jobs.mu.Unlock() })
 		switch provider := h.jobProvider(in); {
 		case in.Realtime:
-			h.startYahooJob(job, func() { h.runYahooRealtime(job, rows, in.Date) })
+			h.startJobRunner(job, func() { h.runYahooRealtime(job, rows, in.Date) })
 		case provider == marketdata.ProviderEulerpool:
-			go h.runEulerpoolPrices(job, rows, in.Date) // #nosec G118 -- a price job outlives its request by design (the client polls the job id); bounded by the runner's own 5 minute timeout
+			h.startJobRunner(job, func() { h.runEulerpoolPrices(job, rows, in.Date) })
 		case provider == marketdata.ProviderYahoo:
-			h.startYahooJob(job, func() { h.runYahooPrices(job, rows, in.Date) })
+			h.startJobRunner(job, func() { h.runYahooPrices(job, rows, in.Date) })
 		default:
-			go h.runPrices(job, rows, in.Date) // #nosec G118 -- a price job outlives its request by design (the client polls the job id); bounded by the runner's own 30 minute timeout
+			h.startJobRunner(job, func() { h.runPrices(job, rows, in.Date) })
 		}
 		httpapi.JSON(w, 202, map[string]string{"jobId": key})
 	}))
@@ -408,7 +408,7 @@ func fxCurrency(c string) string {
 	return marketdata.MajorUnit(c)
 }
 func (h *Handler) runPrices(job *priceJob, rows []database.SavingPlanItem, date string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	ctx, cancel := context.WithTimeout(h.ctx, 30*time.Minute) // a child of the handler's context, so Close stops the job
 	defer cancel()
 	h.jobs.mu.Lock()
 	job.Status = "RUNNING"

@@ -132,9 +132,9 @@ func (h *Handler) expectedCurrencies(ctx context.Context, rows []database.Saving
 	return out
 }
 
-// startYahooJob runs a Yahoo price runner as tracked background work. When the
+// startJobRunner runs a price runner (any provider) as tracked background work. When the
 // handler is closing the job is not started and ends as DONE with ERROR items.
-func (h *Handler) startYahooJob(job *priceJob, run func()) {
+func (h *Handler) startJobRunner(job *priceJob, run func()) {
 	if h.goBackground(run) {
 		return
 	}

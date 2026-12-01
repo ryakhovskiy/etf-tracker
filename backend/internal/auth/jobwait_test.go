@@ -633,7 +633,7 @@ func TestJobRefusedAfterCloseBumpsTheVersionPerItem(t *testing.T) {
 	job := putJob(h, pollUser, "j1", 3)
 	job.Status = "QUEUED"
 	ran := false
-	h.startYahooJob(job, func() { ran = true })
+	h.startJobRunner(job, func() { ran = true })
 	if ran {
 		t.Fatal("the runner executed on a closed handler")
 	}

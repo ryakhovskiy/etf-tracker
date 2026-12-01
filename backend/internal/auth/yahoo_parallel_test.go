@@ -339,7 +339,7 @@ func closeDuring(t *testing.T, historical bool, held func(rawURL string) bool, i
 	// New work is refused after Close instead of starting on a closed store.
 	job := &priceJob{Status: "QUEUED", Items: []priceItem{{InstrumentID: 1, Status: "PENDING"}}}
 	ran := false
-	h.startYahooJob(job, func() { ran = true })
+	h.startJobRunner(job, func() { ran = true })
 	if ran || job.Status != "DONE" || job.Items[0].Status != "ERROR" {
 		t.Fatalf("a job was started after Close: ran=%v %+v", ran, job)
 	}

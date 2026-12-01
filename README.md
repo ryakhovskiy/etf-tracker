@@ -78,11 +78,13 @@ Run frontend checks from [frontend](./frontend): `npm ci`, `npm test`, `npm run 
 
 ## Portfolios and instruments
 
-Signed-in users can create, rename, delete, and open their own portfolios. The portfolio picker searches a seeded instrument catalog by name, ticker, ISIN, or WKN after four characters. Select instruments and add them in one atomic batch. Portfolio membership removal is currently available through the API only.
+Signed-in users can create, rename, delete, and open their own portfolios. The portfolio picker searches a seeded instrument catalog by name, ticker, ISIN, or WKN after three characters. Select instruments and add them in one atomic batch. Portfolio membership removal is currently available through the API only.
 
 New Goose migrations create the portfolio tables and seed 21 stocks and ETFs. Every SQLite connection enables foreign keys; portfolio deletion cascades to its items. All `/api/portfolios` and `/api/instruments/search` routes require a valid session and hide other users’ portfolios with 404 responses.
 
 Optional positive integer environment variables `MAX_USERS` (10), `MAX_PORTFOLIOS_PER_USER` (10), and `MAX_ITEMS_PER_PORTFOLIO` (30) override the defaults at API startup. Count checks and inserts use `BEGIN IMMEDIATE` transactions. Existing users can still sign in when signups are full. Add-item requests accept at most 30 ids per batch, including when the configured portfolio capacity is higher.
+
+`SEARCH_ONLINE_DELAY_MS` (default `1000`, allowed 0–10000) is the pause after the last keystroke before the search box starts the online search by itself. The backend serves it, with the 3-character minimum, at `GET /api/config/search`, so changing it needs a backend restart but no image rebuild.
 
 Frontend tests include DOM interaction tests for portfolio limits, search cancellation, keyboard selection, and batch adds. Run them with `npm test` from [frontend](./frontend).
 

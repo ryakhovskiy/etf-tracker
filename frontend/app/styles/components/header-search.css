@@ -13,6 +13,8 @@
 }
 .header-search-dropdown .option-cell { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
 .header-search-dropdown .option-side { gap: 4px; }
+/* The second line (ticker · ISIN · exchange · WKN) wraps instead of clipping, so the exchange is always readable. */
+.header-search-dropdown .option-meta { min-width: 0; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
 .option-star { display: inline-flex; }
 .option-star .star-toggle { flex: none; }
 .header-search-error { margin: 4px 0 8px; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--negative-soft); font-size: 13px; }

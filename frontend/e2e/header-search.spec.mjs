@@ -12,6 +12,12 @@ async function openSearch(page) {
   await field(page).focus();
 }
 const requests = (fixture, path) => fixture.calls.filter(call => call.path === path);
+async function assertMetadataFits(page) {
+  const clipped = await header(page).locator('.option-meta').evaluateAll(elements => elements
+    .filter(element => element.scrollWidth > element.clientWidth + 1 || element.scrollHeight > element.clientHeight + 1)
+    .map(element => element.textContent));
+  expect(clipped, 'Ticker, ISIN and exchange must remain fully readable').toEqual([]);
+}
 async function freezeClock(page) {
   await page.clock.install();
   // install() alone still advances with wall time between driver commands.
@@ -79,9 +85,13 @@ test('grid keyboard moves between title and star, toggles without navigation, di
     await page.keyboard.press('ArrowRight');
     await page.keyboard.press('Enter');
     await expect.poll(() => fixture.api.ids).toEqual([4]);
+    // Fixture state changes before the HTTP response finishes. The live tile
+    // confirms the app has settled the first save before the next activation.
+    await expect(page.getByTestId('favorite-tile')).toHaveCount(1);
     await expect(page).toHaveURL(/\/$/);
     await page.keyboard.press('Space');
     await expect.poll(() => fixture.api.ids).toEqual([]);
+    await expect(page.getByTestId('favorite-tile')).toHaveCount(0);
     const star = rows(page).first().getByRole('button', { name: `Add ${searchLocal.name} to favorites`, exact: true });
     await star.focus();
     await page.keyboard.press('Escape');
@@ -137,6 +147,7 @@ test('phone search opens and closes with focus restored and all controls fit at 
     await openSearch(page);
     await field(page).fill('sto');
     await expect(rows(page)).toHaveCount(2);
+    await assertMetadataFits(page);
     await assertNoOverflow(page, 'expanded workspace search');
     await page.screenshot({ path: testInfo.outputPath('header-search-open.png'), fullPage: true });
     await field(page).press('Escape');
@@ -325,6 +336,7 @@ test('desktop header and dropdown fit at intermediate widths', async ({ page }, 
       await openSearch(page);
       await field(page).fill('sto');
       await expect(rows(page)).toHaveCount(2);
+      await assertMetadataFits(page);
       await assertNoOverflow(page, `desktop header at ${width}px`);
       await page.screenshot({ path: testInfo.outputPath(`header-${width}.png`), fullPage: true });
     }

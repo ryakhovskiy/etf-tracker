@@ -48,9 +48,16 @@ test('Enter opens a favorite after keyboard reordering with Space remains availa
     await page.goto('/');
     const tiles = page.getByTestId('favorite-tile');
     await expect(tiles).toHaveCount(2);
+    // Keyboard dragging measures painted card positions. Finish font layout
+    // and the initial scroll before lifting a card with Space.
+    await page.evaluate(() => document.fonts.ready);
+    await tiles.first().evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await expect(tiles.first()).toBeInViewport();
+    await expect(tiles.last()).toBeInViewport();
     await tiles.first().focus();
     await page.keyboard.press('Space');
     await expect(page.getByText(/Picked up favorite .*Position 1 of 2/)).toBeAttached();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await page.keyboard.press('ArrowRight');
     await expect(page.getByText(/Moved .*position 2 of 2/)).toBeAttached();
     await page.keyboard.press('Space');

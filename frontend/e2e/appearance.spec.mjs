@@ -10,7 +10,7 @@ for (const theme of themes) {
     const errors = captureBrowserErrors(page);
     await page.goto('/portfolios/1/items');
     await ready(page, 'items');
-    const search = page.getByRole('combobox');
+    const search = page.getByRole('combobox', { name: 'Find stocks and ETFs' });
     await search.fill('SAP SE');
     const option = page.getByRole('option', { name: /SAP/ });
     await expect(option).toBeVisible();

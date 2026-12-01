@@ -78,7 +78,7 @@ func (h *Handler) registerImportRoutes(mux *http.ServeMux) {
 			}
 			if action == "parse" {
 				r.Body = http.MaxBytesReader(w, r.Body, database.CSVMaxBytes+64*1024)
-				if err := r.ParseMultipartForm(database.CSVMaxBytes + 64*1024); err != nil {
+				if err := r.ParseMultipartForm(database.CSVMaxBytes + 64*1024); err != nil { // #nosec G120 -- r.Body is already capped by http.MaxBytesReader on the line above
 					var large *http.MaxBytesError
 					if errors.As(err, &large) {
 						apiError(w, 413, "FILE_TOO_LARGE", "File must be at most 1 MB.")
@@ -87,7 +87,7 @@ func (h *Handler) registerImportRoutes(mux *http.ServeMux) {
 					}
 					return
 				}
-				defer r.MultipartForm.RemoveAll()
+				defer func() { _ = r.MultipartForm.RemoveAll() }()
 				settings, err := database.DecodeCSVSettings([]byte(r.FormValue("settings")))
 				if err != nil {
 					storeError(w, err)
@@ -98,7 +98,7 @@ func (h *Handler) registerImportRoutes(mux *http.ServeMux) {
 					apiError(w, 400, "INVALID_CSV", "Choose a CSV file.")
 					return
 				}
-				defer file.Close()
+				defer func() { _ = file.Close() }()
 				data, err := io.ReadAll(io.LimitReader(file, database.CSVMaxBytes+1))
 				if err != nil {
 					apiError(w, 400, "INVALID_CSV", "Could not read file.")

@@ -11,7 +11,7 @@ import (
 
 // ErrFavoritesStale means a reorder named a different set of favorites than the
 // user has now (starred or unstarred elsewhere in the meantime).
-var ErrFavoritesStale = errors.New("The favorites changed. Reload and try again.")
+var ErrFavoritesStale = errors.New("The favorites changed. Reload and try again.") //nolint:staticcheck // user-facing message, shown verbatim by the API
 
 // FavoriteChange is the EUR change of a title against its previous close.
 type FavoriteChange struct {
@@ -84,7 +84,7 @@ func (s *Store) Favorites(ctx context.Context, user string) ([]Favorite, error) 
 	for rows.Next() {
 		var f Favorite
 		if err = rows.Scan(&f.InstrumentID, &f.Name, &f.Ticker, &f.Position); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
 		out = append(out, f)
@@ -217,7 +217,7 @@ func favoriteIDs(ctx context.Context, c *sql.Conn, user string) ([]int64, error)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	ids := []int64{}
 	for rows.Next() {
 		var id int64

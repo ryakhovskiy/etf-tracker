@@ -257,7 +257,7 @@ func (h *Handler) runYahooPrices(job *priceJob, rows []database.SavingPlanItem, 
 	var prefetch sync.WaitGroup
 	defer prefetch.Wait()
 	for _, ccy := range h.expectedCurrencies(ctx, rows) {
-		prefetch.Go(func() { rate(ccy) })
+		prefetch.Go(func() { _, _ = rate(ccy) })
 	}
 	item := func(i int, attrs ...any) []any {
 		return append([]any{"user", job.user, "instrument", rows[i].InstrumentID, "isin", rows[i].ISIN, "date", date}, attrs...)
@@ -543,7 +543,7 @@ func (h *Handler) runYahooRealtimeWithin(parent context.Context, limit time.Dura
 	var prefetch sync.WaitGroup
 	defer prefetch.Wait()
 	for _, ccy := range expected {
-		prefetch.Go(func() { rate(ccy) })
+		prefetch.Go(func() { _, _ = rate(ccy) })
 	}
 	// The rows are independent, so they run in parallel; the gateway caps the
 	// requests in flight. Rows finish in any order and are stored by index.

@@ -7,8 +7,8 @@ import (
 	"strings"
 )
 
-var ErrNameTaken = errors.New("A portfolio with this name already exists.")
-var ErrInvalid = errors.New("Invalid instrument ids.")
+var ErrNameTaken = errors.New("A portfolio with this name already exists.") //nolint:staticcheck // user-facing message, shown verbatim by the API
+var ErrInvalid = errors.New("Invalid instrument ids.")                      //nolint:staticcheck // user-facing message, shown verbatim by the API
 
 type Portfolio struct {
 	ID        int64  `json:"id"`
@@ -42,7 +42,7 @@ func (s *Store) Portfolios(ctx context.Context, user string) ([]Portfolio, error
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	result := []Portfolio{}
 	for rows.Next() {
 		var p Portfolio
@@ -60,7 +60,7 @@ func (s *Store) Portfolio(ctx context.Context, user string, id int64) (Portfolio
 	if err != nil {
 		return p, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	p.InstrumentIDs = []int64{}
 	p.ItemLimit = s.limits.Items
 	for rows.Next() {
@@ -227,11 +227,11 @@ func (s *Store) Search(ctx context.Context, user, q string, portfolio int64) ([]
 	if err != nil {
 		return nil, err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if _, err = conn.ExecContext(ctx, "BEGIN"); err != nil {
 		return nil, err
 	}
-	defer conn.ExecContext(context.Background(), "ROLLBACK")
+	defer func() { _, _ = conn.ExecContext(context.Background(), "ROLLBACK") }()
 	if portfolio != 0 {
 		if err := owns(ctx, conn, user, portfolio); err != nil {
 			return nil, err
@@ -245,7 +245,7 @@ func (s *Store) Search(ctx context.Context, user, q string, portfolio int64) ([]
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var i Instrument
 		if err := rows.Scan(&i.ID, &i.Type, &i.Name, &i.Ticker, &i.ISIN, &i.WKN, &i.FIGI, &i.ExchCode, &i.InPortfolio, &i.Favorite); err != nil {

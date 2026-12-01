@@ -105,16 +105,17 @@ func (h *Handler) registerOnlineRoutes(mux *http.ServeMux) {
 		}
 		var instrument database.Instrument
 		var err error
-		if row.Source == marketdata.ProviderYahoo {
+		switch row.Source {
+		case marketdata.ProviderYahoo:
 			instrument, err = h.saveYahooPick(r.Context(), user, row)
-		} else if row.Source == marketdata.ProviderEulerpool {
+		case marketdata.ProviderEulerpool:
 			instrument, err = h.store.SaveEulerpoolInstrument(r.Context(), row)
 			if err == nil && instrument.Type == "ETF" {
 				h.profileInBackground(instrument.ID)
 			}
-		} else if row.Source == "ALPHAVANTAGE" {
+		case "ALPHAVANTAGE":
 			instrument, err = h.store.SaveAVInstrument(r.Context(), user, row)
-		} else {
+		default:
 			instrument, err = h.store.SaveOnlineInstrument(r.Context(), row)
 		}
 		if err != nil {

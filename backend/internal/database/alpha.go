@@ -344,7 +344,7 @@ func (s *Store) LinkSymbol(ctx context.Context, user string, id int64, symbol, c
 		return invalidField("avSymbol", "Provide a symbol and three-letter currency.")
 	}
 	for _, r := range symbol {
-		if !(r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune(".-_^", r)) {
+		if (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune(".-_^", r) {
 			return invalidField("avSymbol", "Invalid symbol.")
 		}
 	}
@@ -405,7 +405,7 @@ func (s *Store) SaveAVInstrument(ctx context.Context, user string, r marketdata.
 	}
 	symbol := strings.ToUpper(strings.TrimSpace(r.AVSymbol))
 	for _, c := range symbol {
-		if !(c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune(".-_^", c)) {
+		if (c < 'A' || c > 'Z') && (c < '0' || c > '9') && !strings.ContainsRune(".-_^", c) {
 			return out, invalidField("instrument", "Invalid symbol.")
 		}
 	}

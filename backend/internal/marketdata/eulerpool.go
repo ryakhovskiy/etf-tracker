@@ -71,7 +71,7 @@ func (c *EPHTTP) Do(ctx context.Context, method, path string, body []byte) (int,
 		logUpstream(c.Log, slog.LevelError, ProviderEulerpool, "request failed", "method", method, "path", u.Path, "elapsed", time.Since(started).Round(time.Millisecond).String(), "error", cleanErr(err))
 		return 0, nil, nil, ErrUpstream
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	b, err := io.ReadAll(io.LimitReader(res.Body, 4<<20))
 	if err != nil {
 		logUpstream(c.Log, slog.LevelError, ProviderEulerpool, "reading response failed", "method", method, "path", u.Path, "status", res.StatusCode, "error", cleanErr(err))

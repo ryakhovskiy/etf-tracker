@@ -16,11 +16,11 @@ func (s *Store) MatchOnline(ctx context.Context, user string, portfolio int64, r
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if _, err = conn.ExecContext(ctx, "BEGIN"); err != nil {
 		return err
 	}
-	defer conn.ExecContext(context.Background(), "ROLLBACK")
+	defer func() { _, _ = conn.ExecContext(context.Background(), "ROLLBACK") }()
 	if portfolio != 0 {
 		if err = owns(ctx, conn, user, portfolio); err != nil {
 			return err
@@ -59,17 +59,17 @@ func (s *Store) SaveOnlineInstrument(ctx context.Context, r marketdata.Result) (
 		for rows.Next() {
 			var found int64
 			if err = rows.Scan(&found); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return err
 			}
 			if id != 0 && id != found {
-				rows.Close()
+				_ = rows.Close()
 				return invalidField("instrument", "Identifiers refer to different instruments.")
 			}
 			id = found
 		}
 		err = rows.Err()
-		rows.Close()
+		_ = rows.Close()
 		if err != nil {
 			return err
 		}

@@ -139,13 +139,13 @@ func (m *tokenManager) accessToken(userID, tokenID string) (string, error) {
 }
 
 func (m *tokenManager) setCookies(w http.ResponseWriter, access, refresh string) {
-	http.SetCookie(w, &http.Cookie{Name: accessCookie, Value: access, Path: "/", HttpOnly: true, Secure: m.secure, SameSite: http.SameSiteStrictMode, MaxAge: 15 * 60})
-	http.SetCookie(w, &http.Cookie{Name: refreshCookie, Value: refresh, Path: "/auth", HttpOnly: true, Secure: m.secure, SameSite: http.SameSiteStrictMode, MaxAge: 30 * 24 * 60 * 60})
+	http.SetCookie(w, &http.Cookie{Name: accessCookie, Value: access, Path: "/", HttpOnly: true, Secure: m.secure, SameSite: http.SameSiteStrictMode, MaxAge: 15 * 60})                 // #nosec G124 -- Secure follows config: production config rejects non-HTTPS URLs, local http dev needs it off
+	http.SetCookie(w, &http.Cookie{Name: refreshCookie, Value: refresh, Path: "/auth", HttpOnly: true, Secure: m.secure, SameSite: http.SameSiteStrictMode, MaxAge: 30 * 24 * 60 * 60}) // #nosec G124 -- Secure follows config: production config rejects non-HTTPS URLs, local http dev needs it off
 }
 
 func (m *tokenManager) clearCookies(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{Name: accessCookie, Value: "", Path: "/", HttpOnly: true, Secure: m.secure, SameSite: http.SameSiteStrictMode, MaxAge: -1})
-	http.SetCookie(w, &http.Cookie{Name: refreshCookie, Value: "", Path: "/auth", HttpOnly: true, Secure: m.secure, SameSite: http.SameSiteStrictMode, MaxAge: -1})
+	http.SetCookie(w, &http.Cookie{Name: accessCookie, Value: "", Path: "/", HttpOnly: true, Secure: m.secure, SameSite: http.SameSiteStrictMode, MaxAge: -1})      // #nosec G124 -- Secure follows config: production config rejects non-HTTPS URLs, local http dev needs it off
+	http.SetCookie(w, &http.Cookie{Name: refreshCookie, Value: "", Path: "/auth", HttpOnly: true, Secure: m.secure, SameSite: http.SameSiteStrictMode, MaxAge: -1}) // #nosec G124 -- Secure follows config: production config rejects non-HTTPS URLs, local http dev needs it off
 }
 
 func randomToken(size int) (string, error) {

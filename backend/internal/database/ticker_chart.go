@@ -66,7 +66,7 @@ func (s *Store) TickerBase(ctx context.Context, user string, id int64) (TickerBa
 	if err != nil {
 		return TickerBase{}, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var b TickerBuy
 		var units, price int64

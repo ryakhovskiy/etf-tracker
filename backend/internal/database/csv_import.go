@@ -69,11 +69,11 @@ func (s *Store) ValidateImport(ctx context.Context, user string, id int64, rows 
 	if err != nil {
 		return result, err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if _, err = conn.ExecContext(ctx, "BEGIN"); err != nil {
 		return result, err
 	}
-	defer conn.ExecContext(context.Background(), "ROLLBACK")
+	defer func() { _, _ = conn.ExecContext(context.Background(), "ROLLBACK") }()
 	return s.validateImport(ctx, conn, user, id, rows)
 }
 func (s *Store) validateImport(ctx context.Context, conn *sql.Conn, user string, id int64, input []ImportRow) (ImportPreview, error) {
@@ -92,7 +92,7 @@ func (s *Store) validateImport(ctx context.Context, conn *sql.Conn, user string,
 	for rs.Next() {
 		var v Instrument
 		if err = rs.Scan(&v.ID, &v.Type, &v.Name, &v.Ticker, &v.ISIN, &v.WKN, &v.InPortfolio); err != nil {
-			rs.Close()
+			_ = rs.Close()
 			return result, err
 		}
 		if v.ISIN != "" {
@@ -103,7 +103,7 @@ func (s *Store) validateImport(ctx context.Context, conn *sql.Conn, user string,
 		}
 	}
 	err = rs.Err()
-	rs.Close()
+	_ = rs.Close()
 	if err != nil {
 		return result, err
 	}
@@ -119,13 +119,13 @@ func (s *Store) validateImport(ctx context.Context, conn *sql.Conn, user string,
 		var date string
 		var instrument, q, p int64
 		if err = rs.Scan(&date, &instrument, &q, &p); err != nil {
-			rs.Close()
+			_ = rs.Close()
 			return result, err
 		}
 		existing[key(date, fmt.Sprint(instrument), q, p)] = true
 	}
 	err = rs.Err()
-	rs.Close()
+	_ = rs.Close()
 	if err != nil {
 		return result, err
 	}
@@ -185,7 +185,7 @@ func (s *Store) validateImport(ctx context.Context, conn *sql.Conn, user string,
 				r.Errors["wkn"] = "WKN must contain six letters or digits."
 			}
 			for _, c := range f.WKN {
-				if !(c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') {
+				if (c < 'A' || c > 'Z') && (c < '0' || c > '9') {
 					r.Errors["wkn"] = "WKN must contain six letters or digits."
 				}
 			}

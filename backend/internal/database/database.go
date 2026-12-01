@@ -59,15 +59,15 @@ func Open(path string) (*Store, error) {
 	db.SetMaxOpenConns(1)
 	store := &Store{db: db, limits: limits}
 	if err := store.configure(context.Background()); err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, err
 	}
 	if err := store.migrate(context.Background()); err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, err
 	}
 	if err := store.CleanupAV(context.Background(), time.Now()); err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -100,7 +100,7 @@ func secureDatabaseFiles(path string) error {
 		if suffix != "" && errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		file, err := os.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o600)
+		file, err := os.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o600) // #nosec G304 -- name is the operator-set DATABASE_PATH (plus -wal/-shm), never request input
 		if err != nil {
 			return fmt.Errorf("open database file securely: %w", err)
 		}
@@ -194,7 +194,7 @@ func (s *Store) CreateRefreshToken(ctx context.Context, tokenID, userID, tokenHa
 	if err != nil {
 		return fmt.Errorf("begin session: %w", err)
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	now := time.Now().UTC().Unix()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)`, tokenID, userID, expiresAt.Unix(), now); err != nil {
 		return fmt.Errorf("create session: %w", err)
@@ -211,7 +211,7 @@ func (s *Store) RotateRefreshToken(ctx context.Context, oldHash, newID, newHash 
 	if err != nil {
 		return User{}, fmt.Errorf("begin refresh rotation: %w", err)
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	var userID, sessionID string
 	var tokenExpires, sessionExpires int64

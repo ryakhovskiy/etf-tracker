@@ -47,7 +47,7 @@ func (s *Store) PortfolioItems(ctx context.Context, user string, id int64) ([]Po
 		var it PortfolioItemOverview
 		var isin string
 		if err = rows.Scan(&it.InstrumentID, &it.Ticker, &isin, &it.Name, &it.Type, &it.PayDelayDays, &it.Favorite); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
 		if isin != "" {
@@ -98,7 +98,7 @@ func (s *Store) payDelays(ctx context.Context, user string) (map[int64]int, erro
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := map[int64]int{}
 	for rows.Next() {
 		var id int64

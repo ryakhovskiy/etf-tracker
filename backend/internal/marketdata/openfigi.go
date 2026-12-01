@@ -132,7 +132,7 @@ func (c *Client) post(ctx context.Context, endpoint string, request, out any) er
 		logUpstream(c.Log, slog.LevelError, "OPENFIGI", "request failed", "endpoint", endpoint, "elapsed", time.Since(started).Round(time.Millisecond).String(), "error", cleanErr(err))
 		return ErrUpstream
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode == 429 {
 		logUpstream(c.Log, slog.LevelWarn, "OPENFIGI", "rate limited (429)", "endpoint", endpoint, "retryAfter", res.Header.Get("Retry-After"))
 		return ErrRateLimited

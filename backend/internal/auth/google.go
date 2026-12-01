@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -44,7 +45,7 @@ func (g *googleClient) userFromCode(ctx context.Context, code, verifier string) 
 	if err != nil {
 		return User{}, fmt.Errorf("exchange authorization code: %w", err)
 	}
-	defer tokenResponse.Body.Close()
+	defer func() { _ = tokenResponse.Body.Close() }()
 	if tokenResponse.StatusCode != http.StatusOK {
 		return User{}, fmt.Errorf("exchange authorization code: status %s", tokenResponse.Status)
 	}
@@ -67,7 +68,7 @@ func (g *googleClient) userFromCode(ctx context.Context, code, verifier string) 
 	if err != nil {
 		return User{}, fmt.Errorf("load Google profile: %w", err)
 	}
-	defer profileResponse.Body.Close()
+	defer func() { _ = profileResponse.Body.Close() }()
 	if profileResponse.StatusCode != http.StatusOK {
 		return User{}, fmt.Errorf("load Google profile: status %s", profileResponse.Status)
 	}
@@ -82,7 +83,7 @@ func (g *googleClient) userFromCode(ctx context.Context, code, verifier string) 
 		return User{}, fmt.Errorf("decode Google profile: %w", err)
 	}
 	if profile.ID == "" || profile.Email == "" || !profile.EmailVerified {
-		return User{}, fmt.Errorf("Google profile is missing a verified identity")
+		return User{}, errors.New("incomplete Google profile: no verified identity")
 	}
 	return User{ID: profile.ID, Email: profile.Email, Name: profile.Name, Picture: profile.Picture}, nil
 }

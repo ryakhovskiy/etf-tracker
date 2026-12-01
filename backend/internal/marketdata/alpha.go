@@ -119,7 +119,7 @@ func (c *AVHTTP) Call(ctx context.Context, function, query string) ([]byte, erro
 		logUpstream(c.Log, slog.LevelError, ProviderAlphaVantage, "request failed", "function", function, "elapsed", time.Since(started).Round(time.Millisecond).String(), "error", cleanErr(err))
 		return nil, ErrUpstream
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != 200 {
 		body, _ := io.ReadAll(io.LimitReader(res.Body, 512))
 		logUpstream(c.Log, slog.LevelError, ProviderAlphaVantage, "error response", "function", function, "status", res.StatusCode, "body", snippet(body))
@@ -163,7 +163,7 @@ type avReply struct {
 
 func NewAVGateway(store AVStore, t AVTransport, cache *Cache, limits AVLimits) *AVGateway {
 	g := &AVGateway{Store: store, Transport: t, Cache: cache, Limits: limits.Defaults(), Now: time.Now, Sleep: waitContext, queue: make(chan avCall, 128)}
-	g.ctx, g.cancel = context.WithCancel(context.Background())
+	g.ctx, g.cancel = context.WithCancel(context.Background()) // #nosec G118 -- the cancel func is stored in g.cancel and called by Close
 	go g.worker()
 	return g
 }

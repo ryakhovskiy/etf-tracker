@@ -383,7 +383,7 @@ func (s *Store) pricedInstrumentIDs(ctx context.Context, user string) ([]int64, 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	seen := make(map[int64]bool, len(ids))
 	for _, id := range ids {
 		seen[id] = true

@@ -197,8 +197,8 @@ func (h *Handler) googleLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not create OAuth verifier", http.StatusInternalServerError)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: stateCookie, Value: state, Path: "/", HttpOnly: true, Secure: h.tokens.secure, SameSite: http.SameSiteLaxMode, MaxAge: 600})
-	http.SetCookie(w, &http.Cookie{Name: verifierCookie, Value: verifier, Path: "/", HttpOnly: true, Secure: h.tokens.secure, SameSite: http.SameSiteLaxMode, MaxAge: 600})
+	http.SetCookie(w, &http.Cookie{Name: stateCookie, Value: state, Path: "/", HttpOnly: true, Secure: h.tokens.secure, SameSite: http.SameSiteLaxMode, MaxAge: 600})       // #nosec G124 -- Secure follows config: production config rejects non-HTTPS URLs, local http dev needs it off
+	http.SetCookie(w, &http.Cookie{Name: verifierCookie, Value: verifier, Path: "/", HttpOnly: true, Secure: h.tokens.secure, SameSite: http.SameSiteLaxMode, MaxAge: 600}) // #nosec G124 -- Secure follows config: production config rejects non-HTTPS URLs, local http dev needs it off
 	http.Redirect(w, r, h.google.authorizationURL(state, pkceChallenge(verifier)), http.StatusFound)
 }
 
@@ -310,6 +310,6 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) clearOAuthCookies(w http.ResponseWriter) {
 	for _, name := range []string{stateCookie, verifierCookie} {
-		http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", HttpOnly: true, Secure: h.tokens.secure, SameSite: http.SameSiteLaxMode, MaxAge: -1})
+		http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", HttpOnly: true, Secure: h.tokens.secure, SameSite: http.SameSiteLaxMode, MaxAge: -1}) // #nosec G124 -- Secure follows config: production config rejects non-HTTPS URLs, local http dev needs it off
 	}
 }

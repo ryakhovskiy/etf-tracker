@@ -280,11 +280,11 @@ func (h *Handler) registerAlphaRoutes(mux *http.ServeMux) {
 		case in.Realtime:
 			h.startYahooJob(job, func() { h.runYahooRealtime(job, rows, in.Date) })
 		case provider == marketdata.ProviderEulerpool:
-			go h.runEulerpoolPrices(job, rows, in.Date)
+			go h.runEulerpoolPrices(job, rows, in.Date) // #nosec G118 -- a price job outlives its request by design (the client polls the job id); bounded by the runner's own 5 minute timeout
 		case provider == marketdata.ProviderYahoo:
 			h.startYahooJob(job, func() { h.runYahooPrices(job, rows, in.Date) })
 		default:
-			go h.runPrices(job, rows, in.Date)
+			go h.runPrices(job, rows, in.Date) // #nosec G118 -- a price job outlives its request by design (the client polls the job id); bounded by the runner's own 30 minute timeout
 		}
 		httpapi.JSON(w, 202, map[string]string{"jobId": key})
 	}))

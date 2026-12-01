@@ -244,6 +244,8 @@ type Result struct {
 	WKN                  string `json:"wkn,omitempty"`
 	ExistingInstrumentID int64  `json:"existingInstrumentId,omitempty"`
 	InPortfolio          bool   `json:"inPortfolio"`
+	// Favorite is whether the asking user starred the matched stored instrument.
+	Favorite bool `json:"favorite"`
 }
 type Results struct {
 	Provider string   `json:"provider,omitempty"`

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
@@ -180,16 +181,22 @@ func (h *Handler) tickerChartPoints(ctx context.Context, stored []database.Histo
 }
 
 func (h *Handler) registerTickerChartRoutes(mux *http.ServeMux) {
-	// The chart of a title in one of the user's portfolios: daily closes in EUR
-	// (ECB rate of each day), the user's buys of it and its latest figures. Stored
-	// closes are used when they cover the range; Yahoo is asked only for a gap.
+	// The chart of any stored title: daily closes in EUR (ECB rate of each day),
+	// the user's own buys of it (none when they do not hold it) and its latest
+	// figures. Stored closes are used when they cover the range; Yahoo is asked
+	// only for a gap.
 	mux.HandleFunc("GET /api/instruments/{id}/chart", h.protected(func(w http.ResponseWriter, r *http.Request, user string) {
-		id, ok := portfolioID(w, r)
-		if !ok {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || id < 1 {
+			apiError(w, 404, "NOT_FOUND", "Instrument not found.")
 			return
 		}
 		ctx := r.Context()
 		base, err := h.store.TickerBase(ctx, user, id)
+		if errors.Is(err, database.ErrNotFound) {
+			apiError(w, 404, "NOT_FOUND", "Instrument not found.")
+			return
+		}
 		if err != nil {
 			storeError(w, err)
 			return

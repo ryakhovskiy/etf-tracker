@@ -38,6 +38,18 @@ func favoriteIDs(list []database.Favorite) []int64 {
 	return ids
 }
 
+// seedOldQuote stores a long-stale EUR quote for each instrument, so starring it
+// makes no star-time price fetch while the title still counts as needing a refresh.
+func seedOldQuote(t *testing.T, h *Handler, ids ...int64) {
+	t.Helper()
+	for _, id := range ids {
+		q := &marketdata.Quote{InstrumentID: id, Price: "10", OrigPrice: "10", Currency: "EUR", QuoteDate: "2020-01-02", FetchedAt: time.Date(2020, 1, 2, 12, 0, 0, 0, time.UTC), Provider: "YAHOO"}
+		if err := h.store.SaveQuote(context.Background(), q, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func errorCode(t *testing.T, body []byte) string {
 	t.Helper()
 	var e struct{ Error struct{ Code string } }
@@ -68,6 +80,7 @@ func TestFavoriteRoutesStarOrderUnstarAndIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	fpid := summaryPortfolio(t, h, "foreign", "Secret", []int64{6, 7}, nil)
+	seedOldQuote(t, h, 18, 7, 6)
 	if err := h.store.ReorderFavorites(context.Background(), "foreign", []int64{}); err != nil {
 		t.Fatal(err)
 	}
@@ -117,15 +130,29 @@ func TestFavoriteRoutesStarOrderUnstarAndIsolation(t *testing.T) {
 		t.Fatalf("foreign favorite leaked %v", got)
 	}
 
-	// 404 for anything the caller does not hold, and for malformed ids.
-	for _, id := range []string{"6", "9999", "abc", "0", "-1", "order2"} {
+	// 404 for anything that is no instrument, and for malformed ids.
+	for _, id := range []string{"9999", "abc", "0", "-1", "order2"} {
 		if w := featureRequest(handler, "PUT", "/api/favorites/"+id, "", cookies...); w.Code != 404 || errorCode(t, w.Body.Bytes()) != "NOT_FOUND" {
 			t.Fatalf("star %s: %d %s", id, w.Code, w.Body.String())
 		}
 	}
-	// 7 is held by the foreign user too, but only the caller's star counts.
+	// A title no portfolio of the caller holds (the foreign user's 6) can be starred;
+	// the foreign user's own star on it is separate.
+	if w := featureRequest(handler, "PUT", "/api/favorites/6", "", cookies...); w.Code != 200 {
+		t.Fatalf("star a title held by nobody of mine: %d %s", w.Code, w.Body.String())
+	}
+	if got := favoriteIDs(getFavorites(t, handler, cookies)); !reflect.DeepEqual(got, []int64{18, 7, 6}) {
+		t.Fatalf("%v", got)
+	}
+	if w := featureRequest(handler, "DELETE", "/api/favorites/6", "", cookies...); w.Code != 204 {
+		t.Fatalf("unstar own: %d", w.Code)
+	}
+	// The foreign user's star on 6 is not the caller's to remove.
 	if w := featureRequest(handler, "DELETE", "/api/favorites/6", "", cookies...); w.Code != 404 {
 		t.Fatalf("unstar another user's favorite: %d", w.Code)
+	}
+	if foreign, err := h.store.Favorites(context.Background(), "foreign"); err != nil || len(foreign) != 1 || foreign[0].InstrumentID != 6 {
+		t.Fatalf("the foreign star was touched: %+v %v", foreign, err)
 	}
 	if got := favoriteIDs(getFavorites(t, handler, cookies)); !reflect.DeepEqual(got, []int64{18, 7}) {
 		t.Fatalf("%v", got)
@@ -168,32 +195,40 @@ func TestFavoriteRoutesStarOrderUnstarAndIsolation(t *testing.T) {
 	}
 }
 
-func TestFavoriteRoutesCascadeOnItemAndPortfolioDelete(t *testing.T) {
-	h, handler, cookies, _, _, _ := yahooPrimary(t)
+func TestFavoriteRoutesSurviveItemAndPortfolioDelete(t *testing.T) {
+	h, handler, cookies, y, _, _ := yahooPrimary(t)
 	a := summaryPortfolio(t, h, "google-user-1", "A", []int64{7, 18}, nil)
 	b := summaryPortfolio(t, h, "google-user-1", "B", []int64{18, 2}, nil)
+	seedOldQuote(t, h, 7, 18, 2)
 	for _, id := range []int{7, 18, 2} {
 		if w := featureRequest(handler, "PUT", fmt.Sprintf("/api/favorites/%d", id), "", cookies...); w.Code != 200 {
 			t.Fatalf("star %d: %d", id, w.Code)
 		}
 	}
+	want := []int64{7, 18, 2}
 	if w := featureRequest(handler, "DELETE", fmt.Sprintf("/api/portfolios/%d/items/7", a), "", cookies...); w.Code != 204 {
 		t.Fatalf("remove item: %d", w.Code)
 	}
-	if got := favoriteIDs(getFavorites(t, handler, cookies)); !reflect.DeepEqual(got, []int64{18, 2}) {
-		t.Fatalf("item removed from its last portfolio %v", got)
+	if got := favoriteIDs(getFavorites(t, handler, cookies)); !reflect.DeepEqual(got, want) {
+		t.Fatalf("an item removed from its last portfolio lost its star: %v", got)
 	}
-	if w := featureRequest(handler, "DELETE", fmt.Sprintf("/api/portfolios/%d", a), "", cookies...); w.Code != 204 {
-		t.Fatalf("delete portfolio: %d", w.Code)
+	for _, id := range []int64{a, b} {
+		if w := featureRequest(handler, "DELETE", fmt.Sprintf("/api/portfolios/%d", id), "", cookies...); w.Code != 204 {
+			t.Fatalf("delete portfolio: %d", w.Code)
+		}
+		if got := favoriteIDs(getFavorites(t, handler, cookies)); !reflect.DeepEqual(got, want) {
+			t.Fatalf("deleting portfolio %d changed the favorites: %v", id, got)
+		}
 	}
-	if got := favoriteIDs(getFavorites(t, handler, cookies)); !reflect.DeepEqual(got, []int64{18, 2}) {
-		t.Fatalf("18 is still held by B %v", got)
+	// Only the user's own un-star removes one.
+	if w := featureRequest(handler, "DELETE", "/api/favorites/18", "", cookies...); w.Code != 204 {
+		t.Fatalf("unstar: %d", w.Code)
 	}
-	if w := featureRequest(handler, "DELETE", fmt.Sprintf("/api/portfolios/%d", b), "", cookies...); w.Code != 204 {
-		t.Fatalf("delete portfolio: %d", w.Code)
+	if got := favoriteIDs(getFavorites(t, handler, cookies)); !reflect.DeepEqual(got, []int64{7, 2}) {
+		t.Fatalf("%v", got)
 	}
-	if got := getFavorites(t, handler, cookies); len(got) != 0 {
-		t.Fatalf("favorites outlived their portfolios: %+v", got)
+	if y.total() != 0 {
+		t.Fatal("favorites routes called a provider")
 	}
 }
 
@@ -203,6 +238,7 @@ func TestFavoritesJoinRefreshEstimateStalenessAndJob(t *testing.T) {
 	h.clock = func() time.Time { return now }
 	h.yahoo.Now = h.clock
 	summaryPortfolio(t, h, "google-user-1", "Mine", []int64{7, 18, 2}, []int64{7})
+	seedOldQuote(t, h, 18)
 	for id, symbol := range map[int64]string{7: "SAP.DE", 18: "VHYD.L"} {
 		if err := h.store.LinkYahooSymbol(context.Background(), id, symbol); err != nil {
 			t.Fatal(err)
@@ -256,6 +292,7 @@ func TestFavoritesJoinRefreshEstimateStalenessAndJob(t *testing.T) {
 func TestFavoritesOnlyUserGetsRefreshEstimateAndJob(t *testing.T) {
 	h, handler, cookies, _, _, _ := yahooPrimary(t)
 	summaryPortfolio(t, h, "google-user-1", "Watch", []int64{7, 18}, nil)
+	seedOldQuote(t, h, 7, 18)
 	for id, symbol := range map[int64]string{7: "SAP.DE", 18: "VHYD.L"} {
 		if err := h.store.LinkYahooSymbol(context.Background(), id, symbol); err != nil {
 			t.Fatal(err)

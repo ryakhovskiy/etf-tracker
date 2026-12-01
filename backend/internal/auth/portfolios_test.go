@@ -65,7 +65,7 @@ func TestPortfolioAPI(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || len(result.Added) != 0 || len(result.Skipped) != 2 {
 		t.Fatalf("%s %v", w.Body.String(), err)
 	}
-	request("GET", "/api/instruments/search?q=aap", "", 400)
+	request("GET", "/api/instruments/search?q=aa", "", 400)
 	request("GET", "/api/instruments/search?q=apple&portfolioId="+fmt.Sprint(p.ID), "", 200)
 	request("DELETE", path+"/items/1", "", 204)
 	request("DELETE", path+"/items/1", "", 404)

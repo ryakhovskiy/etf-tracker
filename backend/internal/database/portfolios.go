@@ -32,6 +32,9 @@ type Instrument struct {
 	ISIN        string  `json:"isin"`
 	WKN         *string `json:"wkn"`
 	InPortfolio bool    `json:"inPortfolio"`
+	// Favorite is whether the asking user has starred the title. Only searches
+	// fill it; other responses carrying an Instrument leave it false.
+	Favorite bool `json:"favorite"`
 }
 
 func (s *Store) Portfolios(ctx context.Context, user string) ([]Portfolio, error) {
@@ -139,8 +142,8 @@ func (s *Store) DeletePortfolio(ctx context.Context, user string, id int64) erro
 		if count == 0 {
 			return ErrNotFound
 		}
-		// Favorites that only this portfolio held go in the same transaction.
-		return pruneFavorites(ctx, conn, user)
+		// Favorites are independent of portfolios: deleting one never un-stars a title.
+		return nil
 	})
 }
 
@@ -213,8 +216,8 @@ func (s *Store) RemoveItem(ctx context.Context, user string, id, item int64) err
 		if n == 0 {
 			return ErrNotFound
 		}
-		// A title no portfolio of the user holds any more cannot stay a favorite.
-		return pruneFavorites(ctx, conn, user)
+		// A favorite stays starred when its title leaves the last portfolio.
+		return nil
 	})
 }
 func (s *Store) Search(ctx context.Context, user, q string, portfolio int64) ([]Instrument, error) {
@@ -235,17 +238,17 @@ func (s *Store) Search(ctx context.Context, user, q string, portfolio int64) ([]
 		}
 	}
 	escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q)
-	rows, err := conn.QueryContext(ctx, `SELECT id,type,name,ticker,COALESCE(isin,''),wkn,COALESCE(figi,''),COALESCE(exch_code,''),EXISTS(SELECT 1 FROM portfolio_items WHERE portfolio_id=? AND instrument_id=i.id) FROM instruments i
+	rows, err := conn.QueryContext(ctx, `SELECT id,type,name,ticker,COALESCE(isin,''),wkn,COALESCE(figi,''),COALESCE(exch_code,''),EXISTS(SELECT 1 FROM portfolio_items WHERE portfolio_id=? AND instrument_id=i.id),EXISTS(SELECT 1 FROM favorites WHERE user_id=? AND instrument_id=i.id) FROM instruments i
  WHERE ticker LIKE ? ESCAPE '\' OR isin LIKE ? ESCAPE '\' OR wkn LIKE ? ESCAPE '\' OR name LIKE ? ESCAPE '\' OR figi LIKE ? ESCAPE '\'
  ORDER BY CASE WHEN ticker=? COLLATE NOCASE OR isin=? COLLATE NOCASE OR wkn=? COLLATE NOCASE THEN 0
- WHEN ticker LIKE ? ESCAPE '\' OR isin LIKE ? ESCAPE '\' OR wkn LIKE ? ESCAPE '\' OR name LIKE ? ESCAPE '\' THEN 1 ELSE 2 END, name ASC LIMIT 10`, portfolio, "%"+escaped+"%", "%"+escaped+"%", "%"+escaped+"%", "%"+escaped+"%", "%"+escaped+"%", q, q, q, escaped+"%", escaped+"%", escaped+"%", escaped+"%")
+ WHEN ticker LIKE ? ESCAPE '\' OR isin LIKE ? ESCAPE '\' OR wkn LIKE ? ESCAPE '\' OR name LIKE ? ESCAPE '\' THEN 1 ELSE 2 END, name ASC LIMIT 10`, portfolio, user, "%"+escaped+"%", "%"+escaped+"%", "%"+escaped+"%", "%"+escaped+"%", "%"+escaped+"%", q, q, q, escaped+"%", escaped+"%", escaped+"%", escaped+"%")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var i Instrument
-		if err := rows.Scan(&i.ID, &i.Type, &i.Name, &i.Ticker, &i.ISIN, &i.WKN, &i.FIGI, &i.ExchCode, &i.InPortfolio); err != nil {
+		if err := rows.Scan(&i.ID, &i.Type, &i.Name, &i.Ticker, &i.ISIN, &i.WKN, &i.FIGI, &i.ExchCode, &i.InPortfolio, &i.Favorite); err != nil {
 			return nil, err
 		}
 		result = append(result, i)

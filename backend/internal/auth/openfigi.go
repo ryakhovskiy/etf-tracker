@@ -2,12 +2,14 @@ package auth
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"holdings/backend/internal/config"
 	"holdings/backend/internal/database"
 	"holdings/backend/internal/httpapi"
 	"holdings/backend/internal/marketdata"
@@ -16,8 +18,8 @@ import (
 func (h *Handler) registerOnlineRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/instruments/search/online", h.protected(func(w http.ResponseWriter, r *http.Request, user string) {
 		q := strings.TrimSpace(r.URL.Query().Get("q"))
-		if utf8.RuneCountInString(q) < 4 || len(q) > 200 {
-			apiError(w, 400, "INVALID_QUERY", "Enter between 4 and 200 characters.")
+		if utf8.RuneCountInString(q) < config.SearchMinQueryLength || len(q) > 200 {
+			apiError(w, 400, "INVALID_QUERY", fmt.Sprintf("Enter between %d and 200 characters.", config.SearchMinQueryLength))
 			return
 		}
 		var id int64

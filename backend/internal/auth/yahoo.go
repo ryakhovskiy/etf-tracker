@@ -468,7 +468,14 @@ func (h *Handler) realtimeEstimate(ctx context.Context, rows []database.SavingPl
 // live rate can be had, the ECB reference rate is used and labelled as such.
 // It only runs when the user asked for it.
 func (h *Handler) runYahooRealtime(job *priceJob, rows []database.SavingPlanItem, date string) {
-	ctx, cancel := context.WithTimeout(h.ctx, 10*time.Minute)
+	h.runYahooRealtimeWithin(h.ctx, 10*time.Minute, job, rows, date)
+}
+
+// runYahooRealtimeWithin is runYahooRealtime under a parent context and a time
+// limit, for callers that wait for the run (starring a title) instead of
+// handing it to a background job.
+func (h *Handler) runYahooRealtimeWithin(parent context.Context, limit time.Duration, job *priceJob, rows []database.SavingPlanItem, date string) {
+	ctx, cancel := context.WithTimeout(parent, limit)
 	defer cancel()
 	h.jobs.mu.Lock()
 	job.Status = "RUNNING"

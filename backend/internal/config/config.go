@@ -17,6 +17,17 @@ import (
 
 const developmentJWTSecret = "local-development-jwt-secret-change-me"
 
+// SearchMinQueryLength is the shortest instrument search query (in characters)
+// both search endpoints accept; the frontend reads it from /api/config/search.
+const SearchMinQueryLength = 3
+
+// Default and bounds of SEARCH_ONLINE_DELAY_MS, the pause after the last
+// keystroke before the client starts the online search on its own.
+const (
+	defaultSearchOnlineDelayMS = 1000
+	maxSearchOnlineDelayMS     = 10000
+)
+
 type Config struct {
 	AlphaVantageAPIKey  string
 	AVLimits            marketdata.AVLimits
@@ -41,6 +52,8 @@ type Config struct {
 	OpenFIGIExchCodes   []string
 	ExternalCacheSize   int
 	ExternalCacheTTL    time.Duration
+	// SearchOnlineDelayMS is delivered to the frontend (GET /api/config/search); 0 fires at once.
+	SearchOnlineDelayMS int
 	Environment         string
 	ServerAddress       string
 	FrontendURL         string
@@ -202,6 +215,11 @@ func Load() (Config, error) {
 	cfg.ExternalCacheTTL, err = time.ParseDuration(value("EXTERNAL_CACHE_TTL", "24h"))
 	if err != nil || cfg.ExternalCacheTTL <= 0 {
 		return Config{}, errors.New("EXTERNAL_CACHE_TTL must be a positive duration")
+	}
+
+	cfg.SearchOnlineDelayMS, err = strconv.Atoi(value("SEARCH_ONLINE_DELAY_MS", strconv.Itoa(defaultSearchOnlineDelayMS)))
+	if err != nil || cfg.SearchOnlineDelayMS < 0 || cfg.SearchOnlineDelayMS > maxSearchOnlineDelayMS {
+		return Config{}, fmt.Errorf("SEARCH_ONLINE_DELAY_MS must be an integer from 0 to %d", maxSearchOnlineDelayMS)
 	}
 
 	if len(cfg.JWTSecret) < 16 {

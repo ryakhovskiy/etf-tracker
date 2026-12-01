@@ -46,13 +46,14 @@ type TickerBase struct {
 	Favorite bool
 }
 
-// TickerBase loads the chart basics of an instrument held in one of the user's
-// portfolios. Any other instrument, including another user's, is ErrNotFound.
+// TickerBase loads the chart basics of any existing instrument, held or not: the
+// instrument tables are shared, so the title itself and its quote are the same
+// for everyone. Only the buys and the favorite flag are the user's own, so a title
+// the user does not hold has no buys. An unknown instrument is ErrNotFound.
 func (s *Store) TickerBase(ctx context.Context, user string, id int64) (TickerBase, error) {
 	out := TickerBase{Instrument: TickerInstrument{ID: id}, Buys: []TickerBuy{}}
-	err := s.db.QueryRowContext(ctx, `SELECT i.name,COALESCE(i.isin,''),i.ticker FROM instruments i
-		WHERE i.id=? AND EXISTS(SELECT 1 FROM portfolio_items pi JOIN portfolios p ON p.id=pi.portfolio_id WHERE p.user_id=? AND pi.instrument_id=i.id)`,
-		id, user).Scan(&out.Instrument.Name, &out.Instrument.ISIN, &out.Instrument.Ticker)
+	err := s.db.QueryRowContext(ctx, `SELECT i.name,COALESCE(i.isin,''),i.ticker FROM instruments i WHERE i.id=?`,
+		id).Scan(&out.Instrument.Name, &out.Instrument.ISIN, &out.Instrument.Ticker)
 	if errors.Is(err, sql.ErrNoRows) {
 		return TickerBase{}, ErrNotFound
 	}

@@ -263,16 +263,26 @@ func TestTickerChartScoping(t *testing.T) {
 	chartPortfolio(t, e.h, "foreign", "Secret", []int64{6, 18})
 	e.seedComplete(t, 18, "EUR", chartFrom)
 	e.seedHistory(t, 6, "EUR", weekdayPoints("2026-11-02", chartTarget), chartNow)
-	// Held by the caller: 200. Held only by another user, unknown, or malformed: 404 and no Yahoo request.
+	// Any stored title opens, held or not. Title 6 is held only by another user:
+	// 200, no buys, and the other user's buys never show. Unknown or malformed ids
+	// are 404 "Instrument not found." without a Yahoo request.
 	e.get(t, 18, 200)
-	for _, id := range []string{"6", "9999", "abc", "0", "-1"} {
+	chartBuy(t, e.h, "foreign", 2, 6, "2026-11-03", "1", "50.00", "50.00")
+	res6, _ := e.get(t, 6, 200)
+	if res6.Instrument.ID != 6 || res6.Instrument.Name == "" || res6.Buys == nil || len(res6.Buys) != 0 || len(res6.Points) == 0 || res6.Favorite {
+		t.Fatalf("title held only by another user: %+v", res6)
+	}
+	for _, id := range []string{"9999", "abc", "0", "-1"} {
 		w := featureRequest(e.handler, "GET", "/api/instruments/"+id+"/chart", "", e.cookies...)
-		if w.Code != 404 || errorCode(t, w.Body.Bytes()) != "NOT_FOUND" {
+		var body struct {
+			Error struct{ Code, Message string }
+		}
+		if w.Code != 404 || json.Unmarshal(w.Body.Bytes(), &body) != nil || body.Error.Code != "NOT_FOUND" || body.Error.Message != "Instrument not found." {
 			t.Fatalf("instrument %s: %d %s", id, w.Code, w.Body.String())
 		}
 	}
 	if e.y.calls() != 0 {
-		t.Fatalf("Yahoo asked for a title the user does not hold: %d", e.y.calls())
+		t.Fatalf("Yahoo asked although the stored history covered the title: %d", e.y.calls())
 	}
 	// favorite is the caller's own star, not another user's.
 	if res, _ := e.get(t, 18, 200); res.Favorite {
@@ -290,7 +300,7 @@ func TestTickerChartScoping(t *testing.T) {
 	if res, _ := e.get(t, 18, 200); !res.Favorite {
 		t.Fatal("starred by the caller")
 	}
-	// A held title without any history is a different 404 from a title that is not held.
+	// A title without any history is NO_PRICE_HISTORY, held or not.
 	e.y.series = map[string]chartSeries{}
 	if _, err := e.h.store.AddItems(ctx, "google-user-1", e.pid, []int64{1}); err != nil {
 		t.Fatal(err)

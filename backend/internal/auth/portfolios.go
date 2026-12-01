@@ -3,6 +3,7 @@ package auth
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"holdings/backend/internal/config"
 	"holdings/backend/internal/database"
 	"holdings/backend/internal/httpapi"
 )
@@ -239,8 +241,8 @@ func (h *Handler) registerPortfolioRoutes(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("GET /api/instruments/search", h.protected(func(w http.ResponseWriter, r *http.Request, user string) {
 		q := strings.TrimSpace(r.URL.Query().Get("q"))
-		if utf8.RuneCountInString(q) < 4 {
-			apiError(w, 400, "INVALID_QUERY", "Enter at least 4 characters.")
+		if utf8.RuneCountInString(q) < config.SearchMinQueryLength {
+			apiError(w, 400, "INVALID_QUERY", fmt.Sprintf("Enter at least %d characters.", config.SearchMinQueryLength))
 			return
 		}
 		var id int64

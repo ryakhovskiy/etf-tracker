@@ -124,7 +124,7 @@ test('Enter bypasses the pending auto timer and a new online row is created befo
   } finally { fixture.dispose(); }
 });
 
-test('phone search opens and closes with focus restored and all controls fit at the configured width', async ({ page }) => {
+test('phone search opens and closes with focus restored and all controls fit at the configured width', async ({ page }, testInfo) => {
   const fixture = await mockHeaderSearch(page);
   try {
     await page.goto('/');
@@ -138,6 +138,7 @@ test('phone search opens and closes with focus restored and all controls fit at 
     await field(page).fill('sto');
     await expect(rows(page)).toHaveCount(2);
     await assertNoOverflow(page, 'expanded workspace search');
+    await page.screenshot({ path: testInfo.outputPath('header-search-open.png'), fullPage: true });
     await field(page).press('Escape');
     await expect(header(page).getByRole('grid')).toHaveCount(0);
     await expect(field(page)).toBeFocused();
@@ -145,6 +146,7 @@ test('phone search opens and closes with focus restored and all controls fit at 
       await page.getByTestId('header-search-close').click();
       await expect(field(page)).not.toBeVisible();
       await expect(page.getByTestId('header-search-toggle')).toBeFocused();
+      await page.screenshot({ path: testInfo.outputPath('header-search-closed.png'), fullPage: true });
       await assertNoOverflow(page, 'collapsed workspace search');
       await openSearch(page);
       await field(page).press('Escape');
@@ -324,6 +326,7 @@ test('desktop header and dropdown fit at intermediate widths', async ({ page }, 
       await field(page).fill('sto');
       await expect(rows(page)).toHaveCount(2);
       await assertNoOverflow(page, `desktop header at ${width}px`);
+      await page.screenshot({ path: testInfo.outputPath(`header-${width}.png`), fullPage: true });
     }
     expect(fixture.unexpected).toEqual([]);
   } finally { fixture.dispose(); }

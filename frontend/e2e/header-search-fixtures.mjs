@@ -4,11 +4,14 @@ import { tickerChart } from '../tests/fixtures/ticker.mjs';
 import { portfolio } from './fixtures.mjs';
 import { portfolioSummary } from '../tests/fixtures/portfolio-summary.mjs';
 
-export async function mockHeaderSearch(page, { noPortfolios = false, longResults = false } = {}) {
+export async function mockHeaderSearch(page, { noPortfolios = false, longResults = false, onlineFirst = false } = {}) {
   const fixture = await mockFavorites(page, { ids: [] });
   const calls = [];
   let created = false;
   let members = [1, 2];
+  const delayedLocal = Promise.withResolvers();
+  if (!onlineFirst) delayedLocal.resolve();
+  if (onlineFirst) await page.route('**/api/config/search', route => route.fulfill({ json: { minQueryLength: 3, onlineDelayMs: 0 } }));
   await page.route(/\/api\/instruments(?:\/|\?|$)/, async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -16,6 +19,7 @@ export async function mockHeaderSearch(page, { noPortfolios = false, longResults
     const method = request.method();
     calls.push({ path, method, query: Object.fromEntries(url.searchParams), ...(request.postData() ? { body: request.postDataJSON() } : {}) });
     if (path === '/api/instruments/search') {
+      await delayedLocal.promise;
       const local = longResults ? Array.from({ length: 10 }, (_, i) => ({ ...searchLocal, id: 100 + i, name: `Stock search result ${i + 1}`, ticker: `LONG${i}`, figi: `BBG000QA${i}`, isin: `DE000000${String(i).padStart(4, '0')}` })) : [searchLocal];
       return route.fulfill({ json: local.map(row => ({ ...row, favorite: fixture.api.ids.includes(row.id), inPortfolio: url.searchParams.has('portfolioId') && members.includes(row.id) })) });
     }
@@ -56,5 +60,5 @@ export async function mockHeaderSearch(page, { noPortfolios = false, longResults
       return route.fulfill({ json: { ...summary, summaries: [], total: { ...summary.total, portfolioCount: 0, positionCount: 0 }, refresh: { ...summary.refresh, autoFetch: false, estimate: { requests: fixture.api.ids.length } } } });
     });
   }
-  return { ...fixture, calls, get members() { return [...members]; } };
+  return { ...fixture, calls, get members() { return [...members]; }, releaseLocal() { delayedLocal.resolve(); }, dispose() { delayedLocal.resolve(); fixture.dispose(); } };
 }

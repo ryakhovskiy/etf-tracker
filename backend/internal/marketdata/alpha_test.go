@@ -34,7 +34,7 @@ func store(t *testing.T) *database.Store {
 	if e != nil {
 		t.Fatal(e)
 	}
-	t.Cleanup(func() { s.Close() })
+	t.Cleanup(func() { _ = s.Close() })
 	for _, u := range []string{"alice", "bob", "carol"} {
 		if _, e = s.UpsertGoogleUser(context.Background(), u, u+"@example.com", u, ""); e != nil {
 			t.Fatal(e)

@@ -18,7 +18,9 @@ func TestQuoteCommitDefaultsAndUnlink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.AddItems(ctx, "alice", p.ID, []int64{1, 2})
+	if _, err := s.AddItems(ctx, "alice", p.ID, []int64{1, 2}); err != nil {
+		t.Fatal(err)
+	}
 	if err = s.LinkSymbol(ctx, "alice", 1, "AAPL", "USD", "US"); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +90,7 @@ func TestAVLedgerPersistsCleanupAndQuoteDay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func() { _ = s.Close() }()
 	b, err := s.AVBudget(ctx, "alice", now, limits)
 	if err != nil || b.UserRemaining != 9 || b.UserLimit != limits.User || b.BlockedUntil == nil {
 		t.Fatal(b, err)

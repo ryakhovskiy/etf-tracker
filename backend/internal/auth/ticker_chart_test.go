@@ -389,7 +389,9 @@ func TestTickerChartConvertsEachDayAtItsEcbRate(t *testing.T) {
 	usd := []marketdata.YahooPoint{{Day: "2026-11-03", Close: "100.0000"}, {Day: "2026-11-04", Close: "100.0000"}, {Day: "2026-11-25", Close: "123.4567"}}
 	pence := []marketdata.YahooPoint{{Day: "2026-11-03", Close: "1234.5000"}, {Day: "2026-11-12", Close: "1234.5000"}, {Day: "2026-11-25", Close: "99.9500"}}
 	e.seedHistory(t, 18, "USD", append(weekdayPoints("2026-10-01", "2026-11-02"), usd...), chartNow.Add(-time.Hour))
-	e.h.store.SetYahooSymbol(context.Background(), 7, "ULVR.L", chartNow)
+	if err := e.h.store.SetYahooSymbol(context.Background(), 7, "ULVR.L", chartNow); err != nil {
+		t.Fatal(err)
+	}
 	if err := e.h.store.SaveHistory(context.Background(), 7, "ULVR.L", "GBp", marketdata.ProviderYahoo, append(weekdayPoints("2026-10-01", "2026-11-02"), pence...), chartNow.Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
@@ -425,7 +427,9 @@ func TestTickerChartConvertsEachDayAtItsEcbRate(t *testing.T) {
 	}
 
 	// Pence: the major currency's rate, divided by 100.
-	e.h.store.AddItems(context.Background(), "google-user-1", e.pid, []int64{7})
+	if _, err := e.h.store.AddItems(context.Background(), "google-user-1", e.pid, []int64{7}); err != nil {
+		t.Fatal(err)
+	}
 	res, _ = e.get(t, 7, 200)
 	m = byDay(res)
 	if m["2026-11-03"] != eur("1234.5000", chartRate("GBP", "2026-11-03"), 100) || m["2026-11-12"] != eur("1234.5000", chartRate("GBP", "2026-11-12"), 100) || m["2026-11-03"] == m["2026-11-12"] {

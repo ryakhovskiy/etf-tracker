@@ -184,7 +184,7 @@ func TestYahooBooksRequestStartsMinIntervalApart(t *testing.T) {
 	}
 	var wg sync.WaitGroup
 	for i := range 5 {
-		wg.Go(func() { chart(context.Background(), g, "u", "S"+strconv.Itoa(i)) })
+		wg.Go(func() { _ = chart(context.Background(), g, "u", "S"+strconv.Itoa(i)) })
 	}
 	wg.Wait()
 	sort.Slice(waits, func(i, j int) bool { return waits[i] < waits[j] })
@@ -203,7 +203,7 @@ func TestYahooSpacesRequestStarts(t *testing.T) {
 	g := parallelGateway(&memStore{state: map[string]string{}}, tr, 10, gap)
 	var wg sync.WaitGroup
 	for i := range 5 {
-		wg.Go(func() { chart(context.Background(), g, "u", "S"+strconv.Itoa(i)) })
+		wg.Go(func() { _ = chart(context.Background(), g, "u", "S"+strconv.Itoa(i)) })
 	}
 	wg.Wait()
 	gaps := startGaps(tr)
@@ -246,9 +246,9 @@ func TestYahooSlowBudgetCheckDoesNotCompressStarts(t *testing.T) {
 	store := &stallBudgetStore{memStore: &memStore{state: map[string]string{}}, inside: make(chan struct{}), release: make(chan struct{})}
 	g := parallelGateway(store, tr, 10, gap)
 	var wg sync.WaitGroup
-	wg.Go(func() { chart(context.Background(), g, "u", "A") })
+	wg.Go(func() { _ = chart(context.Background(), g, "u", "A") })
 	<-store.inside // A is inside its budget check
-	wg.Go(func() { chart(context.Background(), g, "u", "B") })
+	wg.Go(func() { _ = chart(context.Background(), g, "u", "B") })
 	awaitEntered(t, tr, 1) // B starts first and is sent
 	time.Sleep(gap + 40*time.Millisecond)
 	close(store.release) // A leaves the budget check late

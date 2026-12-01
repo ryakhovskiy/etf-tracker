@@ -16,7 +16,7 @@ func featureStore(t *testing.T) *Store {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { s.Close() })
+	t.Cleanup(func() { _ = s.Close() })
 	for _, id := range []string{"alice", "bob"} {
 		if _, err := s.UpsertGoogleUser(context.Background(), id, id+"@example.com", id, ""); err != nil {
 			t.Fatal(err)
@@ -127,12 +127,12 @@ func TestConcurrentLimitsAcrossConnections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer a.Close()
+	defer func() { _ = a.Close() }()
 	b, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer b.Close()
+	defer func() { _ = b.Close() }()
 	ctx := context.Background()
 	if _, err = a.UpsertGoogleUser(ctx, "alice", "a@example.com", "", ""); err != nil {
 		t.Fatal(err)
@@ -247,7 +247,7 @@ func TestLimitConfiguration(t *testing.T) {
 		t.Run(key, func(t *testing.T) {
 			t.Setenv(key, "invalid")
 			if s, err := Open(":memory:"); err == nil {
-				s.Close()
+				_ = s.Close()
 				t.Fatal("accepted invalid limit")
 			}
 		})
@@ -314,12 +314,12 @@ func TestForeignKeysOnEveryConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer first.Close()
+	defer func() { _ = first.Close() }()
 	second, err := s.db.Conn(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer second.Close()
+	defer func() { _ = second.Close() }()
 	for _, conn := range []*sql.Conn{first, second} {
 		var enabled int
 		if err := conn.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&enabled); err != nil || enabled != 1 {

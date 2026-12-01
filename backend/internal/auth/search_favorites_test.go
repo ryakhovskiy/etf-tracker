@@ -180,7 +180,7 @@ func TestSearchesCarryTheFavoriteFlagWithAnOptionalPortfolio(t *testing.T) {
 		t.Fatalf("starred, not held: %+v", rows)
 	}
 	// A title that is neither held nor starred has both flags off.
-	if _, rows = localFlags(t, handler, cookies, "US0378331005", 0); !(rows[1].ID == 1 && !rows[1].InPortfolio && !rows[1].Favorite) {
+	if _, rows = localFlags(t, handler, cookies, "US0378331005", 0); rows[1].ID != 1 || rows[1].InPortfolio || rows[1].Favorite {
 		t.Fatalf("unstarred: %+v", rows)
 	}
 

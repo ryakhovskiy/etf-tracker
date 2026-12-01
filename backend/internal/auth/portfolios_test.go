@@ -136,7 +136,9 @@ func TestTransactionAPI(t *testing.T) {
 	}
 	var p database.Portfolio
 	w := request("POST", "/api/portfolios", `{"name":"Savings"}`, 201)
-	json.Unmarshal(w.Body.Bytes(), &p)
+	if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil {
+		t.Fatal(err)
+	}
 	path := fmt.Sprintf("/api/portfolios/%d", p.ID)
 	request("POST", path+"/items", `{"instrumentIds":[1]}`, 200)
 	body := `{"date":"2025-01-01","lines":[{"instrumentId":1,"amount":"20.00","price":"10.0000","quantity":"2.000000"}]}`
@@ -144,7 +146,9 @@ func TestTransactionAPI(t *testing.T) {
 	var tx struct {
 		ID int64 `json:"id"`
 	}
-	json.Unmarshal(w.Body.Bytes(), &tx)
+	if err := json.Unmarshal(w.Body.Bytes(), &tx); err != nil {
+		t.Fatal(err)
+	}
 	for _, query := range []string{"?instrumentIds=1", "?instrumentIds=1,1", "?instrumentIds=", "?instrumentIds=99"} {
 		w := request("GET", path+"/performance"+query, "", 200)
 		var perf database.Performance
@@ -177,7 +181,9 @@ func TestTransactionAPI(t *testing.T) {
 		request("GET", path+"/"+endpoint, "", 200)
 	}
 	request("DELETE", path+"/items/1", "", 409)
-	h.store.UpsertGoogleUser(context.Background(), "other", "other@example.com", "", "")
+	if _, err := h.store.UpsertGoogleUser(context.Background(), "other", "other@example.com", "", ""); err != nil {
+		t.Fatal(err)
+	}
 	foreign, _ := h.store.SavePortfolio(context.Background(), "other", 0, "Private")
 	foreignPath := fmt.Sprintf("/api/portfolios/%d", foreign.ID)
 	for _, endpoint := range []string{"saving-plan", "transactions", "performance"} {
@@ -187,7 +193,9 @@ func TestTransactionAPI(t *testing.T) {
 	request("DELETE", foreignPath+fmt.Sprintf("/transactions/%d", tx.ID), "", 404)
 	own2 := request("POST", "/api/portfolios", `{"name":"Second"}`, 201)
 	var second database.Portfolio
-	json.Unmarshal(own2.Body.Bytes(), &second)
+	if err := json.Unmarshal(own2.Body.Bytes(), &second); err != nil {
+		t.Fatal(err)
+	}
 	request("DELETE", fmt.Sprintf("/api/portfolios/%d/transactions/%d", second.ID, tx.ID), "", 404)
 	request("DELETE", path+fmt.Sprintf("/transactions/%d", tx.ID), "", 204)
 	request("DELETE", path+"/items/1", "", 204)

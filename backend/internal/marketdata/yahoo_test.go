@@ -89,12 +89,12 @@ func newFakeYahoo(t *testing.T) *fakeYahoo {
 		defer f.mu.Unlock()
 		if r.UserAgent() == "" || strings.HasPrefix(r.UserAgent(), "Go-http-client") {
 			w.WriteHeader(429)
-			w.Write([]byte("Edge: Too Many Requests"))
+			_, _ = w.Write([]byte("Edge: Too Many Requests"))
 			return
 		}
 		if f.tooManyBody {
 			w.WriteHeader(429)
-			w.Write([]byte("Edge: Too Many Requests"))
+			_, _ = w.Write([]byte("Edge: Too Many Requests"))
 			return
 		}
 		_, cookieErr := r.Cookie("A3")
@@ -107,33 +107,33 @@ func newFakeYahoo(t *testing.T) *fakeYahoo {
 			f.crumbCalls++
 			if cookieErr != nil {
 				w.WriteHeader(401)
-				w.Write([]byte(`{"finance":{"error":{"description":"Invalid Cookie"}}}`))
+				_, _ = w.Write([]byte(`{"finance":{"error":{"description":"Invalid Cookie"}}}`))
 				return
 			}
 			if f.badFirst && f.crumbCalls == 1 {
-				w.Write([]byte("Too Many Requests"))
+				_, _ = w.Write([]byte("Too Many Requests"))
 				return
 			}
 			f.crumbSeq++
 			f.crumb = "crumb." + string(rune('A'+f.crumbSeq)) + "-123"
-			w.Write([]byte(f.crumb))
+			_, _ = w.Write([]byte(f.crumb))
 		case "/v7/finance/quote":
 			f.quoteCalls++
 			if cookieErr != nil || r.URL.Query().Get("crumb") != f.crumb || f.crumb == "" {
 				w.WriteHeader(401)
-				w.Write([]byte(`{"finance":{"result":null,"error":{"code":"Unauthorized"}}}`))
+				_, _ = w.Write([]byte(`{"finance":{"result":null,"error":{"code":"Unauthorized"}}}`))
 				return
 			}
-			w.Write(yfixture(t, "quote-multi"))
+			_, _ = w.Write(yfixture(t, "quote-multi"))
 		case "/v1/finance/search":
-			w.Write(yfixture(t, "search-isin-etf"))
+			_, _ = w.Write(yfixture(t, "search-isin-etf"))
 		default:
 			if strings.HasPrefix(r.URL.Path, "/v8/finance/chart/") {
 				if r.URL.Query().Get("period1") == "" || r.URL.Query().Get("interval") != "1d" {
 					w.WriteHeader(400)
 					return
 				}
-				w.Write(yfixture(t, "chart-sap"))
+				_, _ = w.Write(yfixture(t, "chart-sap"))
 				return
 			}
 			w.WriteHeader(404)
@@ -203,7 +203,7 @@ func TestYahooRebuildsSessionWhenCrumbIsRejected(t *testing.T) {
 	f.mu.Unlock()
 	g.crumb = "stale"
 	before := f.quoteCalls
-	f.Server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	f.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v7/finance/quote" {
 			w.WriteHeader(401)
 			return
@@ -213,7 +213,7 @@ func TestYahooRebuildsSessionWhenCrumbIsRejected(t *testing.T) {
 			w.WriteHeader(404)
 			return
 		}
-		w.Write([]byte("fresh-crumb-1"))
+		_, _ = w.Write([]byte("fresh-crumb-1"))
 	})
 	if _, err = g.Quotes(ctx, "u", []string{"SAP.DE"}); !errors.Is(err, ErrYahooAuth) {
 		t.Fatal(err)

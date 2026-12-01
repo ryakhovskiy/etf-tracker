@@ -126,7 +126,9 @@ func TestTransactionValidationAtomicAndPagination(t *testing.T) {
 	s := featureStore(t)
 	ctx := context.Background()
 	p, _ := s.SavePortfolio(ctx, "alice", 0, "Savings")
-	s.AddItems(ctx, "alice", p.ID, []int64{1, 2})
+	if _, err := s.AddItems(ctx, "alice", p.ID, []int64{1, 2}); err != nil {
+		t.Fatal(err)
+	}
 	good := TransactionLine{InstrumentID: 1, Amount: "10", Price: "5", Quantity: "2"}
 	for _, in := range []TransactionInput{{Date: "2099-01-01", Lines: []TransactionLine{good}}, {Date: "1989-12-31", Lines: []TransactionLine{good}}, {Date: "2025-01-01", Lines: []TransactionLine{good, {InstrumentID: 3, Amount: "10", Price: "5", Quantity: "2"}}}, {Date: "2025-01-01", Lines: []TransactionLine{{InstrumentID: 1, Amount: "10", Price: "5", Quantity: "3"}}}, {Date: "2025-01-01", Lines: []TransactionLine{{InstrumentID: 1, Amount: "1000000.01", Price: "5", Quantity: "2"}}}, {Date: "2025-01-01", Lines: []TransactionLine{{InstrumentID: 1, Amount: "10", Price: "0", Quantity: "2"}}}} {
 		if _, err := s.CreateTransaction(ctx, "alice", p.ID, in); err == nil {
@@ -134,7 +136,9 @@ func TestTransactionValidationAtomicAndPagination(t *testing.T) {
 		}
 	}
 	var n int
-	s.db.QueryRow("SELECT COUNT(*) FROM transactions").Scan(&n)
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM transactions").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
 	if n != 0 {
 		t.Fatal("partial write", n)
 	}
@@ -145,11 +149,15 @@ func TestTransactionValidationAtomicAndPagination(t *testing.T) {
 	if _, err := s.CreateTransaction(ctx, "alice", p.ID, TransactionInput{Date: "2025-01-01", Lines: []TransactionLine{good, {InstrumentID: 2, Amount: "10", Price: "5", Quantity: "2"}}}); err == nil {
 		t.Fatal("expected database failure")
 	}
-	s.db.QueryRow("SELECT COUNT(*) FROM transactions").Scan(&n)
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM transactions").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
 	if n != 0 {
 		t.Fatal("partial write", n)
 	}
-	s.db.Exec("DROP TRIGGER fail_second")
+	if _, err := s.db.Exec("DROP TRIGGER fail_second"); err != nil {
+		t.Fatal(err)
+	}
 	for i := 0; i < 51; i++ {
 		if _, err := s.CreateTransaction(ctx, "alice", p.ID, TransactionInput{Date: "2025-01-01", Lines: []TransactionLine{good}, Force: true}); err != nil {
 			t.Fatal(err)

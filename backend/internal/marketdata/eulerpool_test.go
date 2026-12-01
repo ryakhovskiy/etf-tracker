@@ -287,19 +287,19 @@ func TestUpstreamFailuresAreLoggedWithoutSecrets(t *testing.T) {
 
 	// Eulerpool: error status with body, and a network failure.
 	ep := &EPHTTP{HTTP: reply(500, `{"error":"boom"}`), BaseURL: "https://example.test/api/1", Key: "EPSECRET", Log: log}
-	ep.Do(ctx, "GET", "/equity/search?q=x", nil)
+	_, _, _, _ = ep.Do(ctx, "GET", "/equity/search?q=x", nil)
 	ep.HTTP = broken
-	ep.Do(ctx, "GET", "/etf/profile/IE00B4X9L533", nil)
+	_, _, _, _ = ep.Do(ctx, "GET", "/etf/profile/IE00B4X9L533", nil)
 	// Alpha Vantage: the API key sits in the URL and must not reach the log.
 	av := &AVHTTP{HTTP: broken, BaseURL: "https://av.example.test/query", Key: "AVSECRET", Log: log}
-	av.Call(ctx, "GLOBAL_QUOTE", "AAPL")
+	_, _ = av.Call(ctx, "GLOBAL_QUOTE", "AAPL")
 	av.HTTP = reply(503, "unavailable")
-	av.Call(ctx, "GLOBAL_QUOTE", "AAPL")
+	_, _ = av.Call(ctx, "GLOBAL_QUOTE", "AAPL")
 	// OpenFIGI and Frankfurter.
 	figi := &Client{HTTP: reply(500, "nope"), BaseURL: "https://figi.example.test", APIKey: "FIGISECRET", Log: log}
-	figi.Search(ctx, SearchRequest{Query: "apple", ExchCode: "GR"})
+	_, _ = figi.Search(ctx, SearchRequest{Query: "apple", ExchCode: "GR"})
 	fx := &Frankfurter{HTTP: reply(500, "fx down"), BaseURL: "https://fx.example.test", Provider: "ECB", Log: log}
-	fx.get(ctx, "/rates", &struct{}{})
+	_ = fx.get(ctx, "/rates", &struct{}{})
 
 	out := logs.String()
 	for _, want := range []string{"provider=EULERPOOL", "status=500", `body="{\"error\":\"boom\"}"`, "connection refused", "provider=ALPHAVANTAGE", "function=GLOBAL_QUOTE", "status=503", "provider=OPENFIGI", "provider=FRANKFURTER", "fx down", "path=/api/1/equity/search"} {
@@ -355,7 +355,7 @@ func TestOutboundCallsAreLoggedWithSecretsScrubbed(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp.Body.Close()
+		_ = resp.Body.Close()
 	}
 	out := logs.String()
 	for _, want := range []string{"calling url: https://api.example.test/api/1/equity/search?q=US0378331005&token=***", "function=GLOBAL_QUOTE&apikey=***&symbol=IBM", "client_secret=***&code=***&Access_Token=***"} {

@@ -21,7 +21,7 @@ func TestNewServerDrainsTheHandlerWhenShutdownBegins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { store.Close() })
+	t.Cleanup(func() { _ = store.Close() })
 	cfg := config.Config{FrontendURL: "https://app.example.com", GoogleClientID: "c", GoogleClientSecret: "s", GoogleRedirectURL: "https://api.example.com/auth/google/callback", JWTSecret: []byte("audit-secret-with-at-least-32-bytes"), SecureSessionCookie: true, ServerAddress: "127.0.0.1:0"}
 	h := auth.NewHandler(cfg, store, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	t.Cleanup(h.Close)

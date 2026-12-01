@@ -1,0 +1,311 @@
+name: CI and deployment
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CI: "true"
+  MARKETDATA_MODE: mock
+  NEXT_TELEMETRY_DISABLED: "1"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  backend:
+    name: Backend checks
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Cancel superseded PR checks; every main commit runs its own unlocked gate.
+    concurrency:
+      group: backend-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Vet
+        run: go vet ./...
+      - name: Unit tests
+        run: go test ./...
+      - name: Race tests
+        run: CGO_ENABLED=1 go test -race ./...
+      - name: Lint
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+          working-directory: backend
+          args: --timeout=10m
+      - name: Install gosec
+        run: go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
+      - name: Security checks
+        run: gosec ./...
+
+  frontend:
+    name: Frontend checks
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: frontend-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      NEXT_PUBLIC_API_URL: ""
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.22.0
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run typecheck
+      - run: npm run build
+
+  browser:
+    name: Browser checks
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    concurrency:
+      group: browser-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      NEXT_PUBLIC_API_URL: ""
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.22.0
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Responsive browser suite
+        run: npm run test:e2e -- --project=mobile --project=desktop --project=mobile-narrow
+      - name: Build standalone server
+        env:
+          BUILD_ID: ${{ github.sha }}
+        run: |
+          npm run build
+          mkdir -p .next/standalone/.next
+          cp -R .next/static .next/standalone/.next/static
+          cp -R public .next/standalone/public
+      - name: Start standalone server
+        run: |
+          HOSTNAME=127.0.0.1 PORT=3200 node .next/standalone/server.js > "$RUNNER_TEMP/standalone.log" 2>&1 &
+          server_pid=$!
+          printf '%s\n' "$server_pid" > "$RUNNER_TEMP/standalone.pid"
+          for attempt in $(seq 1 60); do
+            if ! kill -0 "$server_pid" 2>/dev/null; then
+              cat "$RUNNER_TEMP/standalone.log"
+              exit 1
+            fi
+            if [ "$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 2 http://127.0.0.1:3200/ || true)" = 200 ]; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/standalone.log"
+          echo 'Standalone server did not become ready' >&2
+          exit 1
+      - name: PWA browser suite
+        env:
+          PLAYWRIGHT_BASE_URL: http://127.0.0.1:3200
+          PLAYWRIGHT_EXPECTED_BUILD_ID: ${{ github.sha }}
+        run: npm run test:e2e -- --project=pwa-360 --project=pwa-375 --project=pwa-1280
+      - name: Stop standalone server
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/standalone.pid" ]; then
+            server_pid=$(cat "$RUNNER_TEMP/standalone.pid")
+            if kill -0 "$server_pid" 2>/dev/null; then
+              standalone_dir=$(realpath "$GITHUB_WORKSPACE/frontend/.next/standalone")
+              if [ "$(readlink -f "/proc/$server_pid/cwd")" != "$standalone_dir" ]; then
+                echo 'Refusing to stop a PID outside this standalone directory' >&2
+                exit 1
+              fi
+              kill "$server_pid"
+              for attempt in $(seq 1 40); do
+                if ! kill -0 "$server_pid" 2>/dev/null; then
+                  exit 0
+                fi
+                sleep 0.25
+              done
+              if [ "$(readlink -f "/proc/$server_pid/cwd")" = "$standalone_dir" ]; then
+                kill -KILL "$server_pid"
+              fi
+            fi
+          fi
+      - name: Save browser failure evidence
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-failure
+          path: |
+            frontend/playwright-report/
+            frontend/test-results/
+            ${{ runner.temp }}/standalone.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  release:
+    name: Publish and deploy
+    needs: [backend, frontend, browser]
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment:
+      name: production
+      url: ${{ vars.PUBLIC_URL }}
+    # Hold ONE lock from the stale check through both :latest pushes, SSH and
+    # the live check. Separate image/deploy locks allow mismatched releases.
+    # GitHub keeps one running and one pending job; superseded pending releases
+    # may be replaced. The guard also skips slow older gates after main moves.
+    concurrency:
+      group: deploy-main
+      cancel-in-progress: false
+    steps:
+      - name: Skip stale main commits
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          git init "$RUNNER_TEMP/release-source"
+          git -C "$RUNNER_TEMP/release-source" remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          main_ref=$(git -C "$RUNNER_TEMP/release-source" -c "http.extraHeader=AUTHORIZATION: basic $auth" ls-remote --exit-code origin refs/heads/main)
+          read -r main_sha main_branch <<< "$main_ref"
+          if [[ ! "$main_sha" =~ ^[0-9a-f]{40}$ || "$main_branch" != refs/heads/main ]]; then
+            echo 'Could not resolve a valid main HEAD' >&2
+            exit 1
+          fi
+          if [ "$main_sha" != "$EXPECTED_SHA" ]; then
+            echo '::notice::newer commit on main; skipping'
+            echo 'deploy=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'deploy=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.current.outputs.deploy == 'true'
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.current.outputs.deploy == 'true'
+      - name: Sign in to Docker Hub
+        if: steps.current.outputs.deploy == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Publish backend
+        if: steps.current.outputs.deploy == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./backend
+          platforms: linux/amd64
+          push: true
+          tags: kryakhovskiy/etracker-backend:latest
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+      - name: Publish frontend
+        if: steps.current.outputs.deploy == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./frontend
+          platforms: linux/amd64
+          push: true
+          tags: kryakhovskiy/etracker-frontend:latest
+          build-args: BUILD_ID=${{ github.sha }}
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
+      - name: Restart the server over SSH
+        if: steps.current.outputs.deploy == 'true'
+        env:
+          DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+          DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+        run: |
+          : "${DEPLOY_SSH_HOST:?Missing DEPLOY_SSH_HOST}" "${DEPLOY_SSH_PORT:?Missing DEPLOY_SSH_PORT}" "${DEPLOY_SSH_USER:?Missing DEPLOY_SSH_USER}"
+          : "${DEPLOY_SSH_KEY:?Missing DEPLOY_SSH_KEY}" "${DEPLOY_SSH_KNOWN_HOSTS:?Missing DEPLOY_SSH_KNOWN_HOSTS}"
+          umask 077
+          mkdir -p "$RUNNER_TEMP/etracker-deploy"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$RUNNER_TEMP/etracker-deploy/id_ed25519"
+          printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > "$RUNNER_TEMP/etracker-deploy/known_hosts"
+          chmod 600 "$RUNNER_TEMP/etracker-deploy/id_ed25519" "$RUNNER_TEMP/etracker-deploy/known_hosts"
+          ssh -T -i "$RUNNER_TEMP/etracker-deploy/id_ed25519" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 \
+            -o StrictHostKeyChecking=yes \
+            -o "UserKnownHostsFile=$RUNNER_TEMP/etracker-deploy/known_hosts" \
+            -p "$DEPLOY_SSH_PORT" "$DEPLOY_SSH_USER@$DEPLOY_SSH_HOST" < /dev/null
+      - name: Verify the public build
+        if: steps.current.outputs.deploy == 'true'
+        env:
+          PUBLIC_URL: ${{ vars.PUBLIC_URL }}
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          base = os.environ["PUBLIC_URL"].rstrip("/")
+          parsed = urllib.parse.urlsplit(base)
+          if parsed.scheme != "https" or not parsed.netloc or parsed.query or parsed.fragment:
+              raise SystemExit("PUBLIC_URL must be an HTTPS site URL without a query or fragment")
+          expected = os.environ["EXPECTED_SHA"]
+          deadline = time.monotonic() + 180
+          while time.monotonic() < deadline:
+              request = urllib.request.Request(base + "/sw.js", headers={"Cache-Control": "no-cache"})
+              try:
+                  with urllib.request.urlopen(request, timeout=min(10, deadline - time.monotonic())) as response:
+                      source = response.read().decode("utf-8")
+                  match = re.search(r'^const VERSION = ("[^"\n]*");$', source, re.MULTILINE)
+                  if match and json.loads(match[1]) == expected:
+                      print("Public /sw.js serves " + expected)
+                      break
+                  print("Waiting for the new service-worker VERSION", flush=True)
+              except (OSError, UnicodeError, urllib.error.URLError) as error:
+                  print("Waiting for public /sw.js: " + str(error), flush=True)
+              time.sleep(min(5, max(0, deadline - time.monotonic())))
+          else:
+              raise SystemExit("Public /sw.js did not serve " + expected + " within 180 seconds")
+          PY
+      - name: Remove SSH credentials
+        if: always() && steps.current.outputs.deploy == 'true'
+        run: |
+          rm -f -- "$RUNNER_TEMP/etracker-deploy/id_ed25519" "$RUNNER_TEMP/etracker-deploy/known_hosts"

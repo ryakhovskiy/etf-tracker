@@ -12,6 +12,12 @@ async function openSearch(page) {
   await field(page).focus();
 }
 const requests = (fixture, path) => fixture.calls.filter(call => call.path === path);
+async function freezeClock(page) {
+  await page.clock.install();
+  // install() alone still advances with wall time between driver commands.
+  // Freeze before typing so the 299/300 and 999/1000 boundaries are exact.
+  await page.clock.pauseAt(new Date(Date.now() + 60_000));
+}
 
 test('three characters show local then automatic online rows, star an unheld title in place and open its ticker', async ({ page }) => {
   const fixture = await mockHeaderSearch(page);
@@ -20,7 +26,7 @@ test('three characters show local then automatic online rows, star an unheld tit
     await page.goto('/');
     await ready(page, 'portfolios');
     await openSearch(page);
-    await page.clock.install();
+    await freezeClock(page);
     await field(page).fill('st');
     await page.clock.runFor(1500);
     expect(requests(fixture, '/api/instruments/search')).toHaveLength(0);
@@ -103,7 +109,7 @@ test('Enter bypasses the pending auto timer and a new online row is created befo
     await page.goto('/');
     await ready(page, 'portfolios');
     await openSearch(page);
-    await page.clock.install();
+    await freezeClock(page);
     await field(page).fill('sto');
     await field(page).press('Enter');
     await expect(rows(page).filter({ hasText: 'EMPTY' })).toHaveCount(1);
@@ -140,6 +146,10 @@ test('phone search opens and closes with focus restored and all controls fit at 
       await expect(field(page)).not.toBeVisible();
       await expect(page.getByTestId('header-search-toggle')).toBeFocused();
       await assertNoOverflow(page, 'collapsed workspace search');
+      await openSearch(page);
+      await field(page).press('Escape');
+      await expect(field(page)).not.toBeVisible();
+      await expect(page.getByTestId('header-search-toggle')).toBeFocused();
     }
     expect(fixture.unexpected).toEqual([]);
   } finally { fixture.dispose(); }
@@ -166,6 +176,7 @@ test('Manage items uses the same three-character search while header popup IDs s
     await field(page).press('Escape');
     await page.getByRole('listbox').getByRole('option').filter({ hasText: 'FLAT' }).click();
     await expect(page.getByTestId('selected-instrument')).toHaveCount(1);
+    await picker.press('Escape');
     await page.getByRole('button', { name: 'Add to portfolio', exact: true }).click();
     await expect(page.getByText('1 added', { exact: true })).toBeVisible();
     expect(fixture.members).toContain(4);
@@ -182,6 +193,7 @@ test('a starred title remains in the workspace when its portfolio item is remove
     const picker = page.getByRole('combobox', { name: 'Find stocks and ETFs' });
     await picker.fill('sto');
     await page.getByRole('listbox').getByRole('option').filter({ hasText: 'FLAT' }).click();
+    await picker.press('Escape');
     await page.getByRole('button', { name: 'Add to portfolio', exact: true }).click();
     await expect(page.getByText('1 added', { exact: true })).toBeVisible();
     await openSearch(page);

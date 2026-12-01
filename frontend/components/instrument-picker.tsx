@@ -5,7 +5,7 @@ import { api, Instrument, PortfolioDetail } from "../lib/api";
 import { providerName, useInstrumentSearch, type SearchRow } from "../lib/instrument-search";
 import { EtfInfoButton, EtfInfoPanel } from "./etf-info";
 import { usePortfolioUpdates } from "./portfolio-updates";
-import { Highlight, rowMeta, SearchIcon, Spinner } from "./search-bits";
+import { Highlight, rowMeta, scrollRowIntoView, SearchIcon, Spinner } from "./search-bits";
 
 export function InstrumentPicker({ initial }: { initial: PortfolioDetail }) {
   const [portfolio, setPortfolio] = useState(initial);
@@ -21,6 +21,7 @@ export function InstrumentPicker({ initial }: { initial: PortfolioDetail }) {
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const wrapper = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const dropdown = useRef<HTMLDivElement>(null);
   const [info, setInfo] = useState<{ id: number; name: string } | null>(null);
   const uid = useId();
   const listId = `${uid}-results`;
@@ -85,6 +86,12 @@ export function InstrumentPicker({ initial }: { initial: PortfolioDetail }) {
   const activeIndex = activeKey === null ? -1 : flat.findIndex(r => r.row.key === activeKey);
   const activeRow = activeIndex >= 0 ? flat[activeIndex] : undefined;
 
+  // Arrowing past the visible options scrolls the dropdown (the focus stays in the input).
+  useEffect(() => {
+    if (showPanel && activeRow) scrollRowIntoView(dropdown.current, document.getElementById(optionId(activeRow.section, activeRow.row)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeKey, showPanel]);
+
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Escape") { if (showPanel) { e.preventDefault(); close(); } return; }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -117,7 +124,7 @@ export function InstrumentPicker({ initial }: { initial: PortfolioDetail }) {
         <button type="button" className="search-button" aria-label="Search" disabled={!enough || busy} aria-busy={onlineLoading} onClick={() => searchNow()}>{onlineLoading ? <Spinner /> : <SearchIcon />}<span className="label">Search</span></button>
       </div>
       <div className="sr-only" role="status" aria-live="polite">{announcement}</div>
-      {showPanel && <div className="search-dropdown">
+      {showPanel && <div className="search-dropdown" ref={dropdown}>
         <div id={listId} role="listbox" aria-label="Instrument results" aria-busy={loading || onlineLoading}>
           {sections.map(section => <div key={section.key} role="group" aria-labelledby={`${uid}-${section.key}`}>
             <div className="section-title" id={`${uid}-${section.key}`}>{section.title}</div>

@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { api, APIError, type Instrument } from "../lib/api";
 import { announceFavoritesChanged } from "../lib/favorites";
 import { providerName, useInstrumentSearch, type SearchRow } from "../lib/instrument-search";
-import { Highlight, rowMeta, SearchIcon, Spinner } from "./search-bits";
+import { Highlight, rowMeta, scrollRowIntoView, SearchIcon, Spinner } from "./search-bits";
 import { StarToggle } from "./star-toggle";
 
 /**
@@ -33,6 +33,7 @@ export function HeaderSearch() {
   const wrapper = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
+  const results = useRef<HTMLDivElement>(null);
   const starring = useRef(new Set<string>());
   const creating = useRef(new Map<string, Promise<Instrument>>());
   const uid = useId();
@@ -129,6 +130,11 @@ export function HeaderSearch() {
       skipFocusOpen.current = true; input.current?.focus(); skipFocusOpen.current = false;
     } else if (expanded) { e.preventDefault(); setExpanded(false); toggle.current?.focus(); }
   };
+  // Arrowing past the visible rows scrolls the results, so Enter never opens a title that is out of sight.
+  useEffect(() => {
+    if (showPanel && activeRow) scrollRowIntoView(results.current, document.getElementById(rowId(activeRow.row)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeKey, showPanel]);
   const focusInput = () => { skipFocusOpen.current = true; input.current?.focus(); skipFocusOpen.current = false; };
   const moveRow = (direction: 1 | -1) => {
     if (!flat.length) return;
@@ -192,7 +198,7 @@ export function HeaderSearch() {
       <button type="button" className="header-search-close ghost" data-testid="header-search-close" onClick={() => { finish(); toggle.current?.focus(); }}>Close</button>
     </div>
     <div className="sr-only" role="status" aria-live="polite">{announcement}</div>
-    {showPanel && <div className="search-dropdown header-search-dropdown" data-testid="header-search-results"
+    {showPanel && <div className="search-dropdown header-search-dropdown" data-testid="header-search-results" ref={results}
       // Keep the focus in the input when a row or a star is pressed, so the panel is not closed by the blur.
       onMouseDown={e => e.preventDefault()}>
       <div id={listId} role="grid" aria-label="Search results" aria-busy={loading || onlineLoading}>

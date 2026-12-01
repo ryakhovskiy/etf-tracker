@@ -9,6 +9,17 @@ export function Highlight({ text, query }: { text: string; query: string }) {
 }
 
 /**
+ * Keep the active row visible inside the scrolling results box. The focus stays in the input
+ * (aria-activedescendant), so nothing scrolls by itself. Only the box scrolls, never the page.
+ */
+export function scrollRowIntoView(box: HTMLElement | null, row: HTMLElement | null) {
+  if (!box || !row) return;
+  const b = box.getBoundingClientRect(), r = row.getBoundingClientRect();
+  if (r.top < b.top) box.scrollTop -= b.top - r.top + 8;
+  else if (r.bottom > b.bottom) box.scrollTop += r.bottom - b.bottom + 8;
+}
+
+/**
  * "HMWO.L · IE00B4L5Y983 · LSE · ETF sector": the second line of a result.
  * `withExchange` (the header search) adds the stored exchange code to rows from the local database;
  * Manage items keeps its ticker · ISIN · WKN line.

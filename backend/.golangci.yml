@@ -1,0 +1,12 @@
+# golangci-lint v2 baseline. CI pins golangci-lint v2.15.0 (see .github/workflows/ci-cd.yml).
+# Default linters only (errcheck, govet, ineffassign, staticcheck, unused); gosec runs as its own CI step.
+# No global exclusions: every accepted finding is a narrow inline //nolint or #nosec with its reason.
+version: "2"
+
+run:
+  tests: true
+
+issues:
+  # Report everything. The defaults cap output (50 per linter), which hides findings.
+  max-issues-per-linter: 0
+  max-same-issues: 0

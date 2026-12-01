@@ -278,6 +278,28 @@ test('Manage items keyboard navigation scrolls merged results without scrolling 
   } finally { fixture.dispose(); }
 });
 
+test('a late local response prepends rows while the active online result stays visible', async ({ page }) => {
+  const fixture = await mockHeaderSearch(page, { longResults: true, onlineFirst: true });
+  try {
+    await page.goto('/');
+    await ready(page, 'portfolios');
+    await openSearch(page);
+    await field(page).fill('sto');
+    await expect(rows(page)).toHaveCount(10);
+    const scrollBefore = await page.evaluate(() => window.scrollY);
+    for (let i = 0; i < 8; i++) await field(page).press('ArrowDown');
+    await expect(rows(page).filter({ has: page.getByText('Online stock 8', { exact: true }) })).toHaveAttribute('aria-selected', 'true');
+    fixture.releaseLocal();
+    await expect(rows(page)).toHaveCount(20);
+    await expect.poll(() => rows(page).filter({ has: page.getByText('Online stock 8', { exact: true }) }).evaluate(row => {
+      const box = row.getBoundingClientRect(), popup = row.closest('[data-testid="header-search-results"]').getBoundingClientRect();
+      return row.getAttribute('aria-selected') === 'true' && box.top >= popup.top && box.bottom <= popup.bottom;
+    }), { message: 'Prepending local rows must preserve the active online row and scroll it into view' }).toBe(true);
+    expect(await page.evaluate(() => window.scrollY)).toBe(scrollBefore);
+    expect(fixture.unexpected).toEqual([]);
+  } finally { fixture.dispose(); }
+});
+
 test('desktop header and dropdown fit at intermediate widths', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'The desktop project checks its narrow desktop layout.');
   const fixture = await mockHeaderSearch(page);

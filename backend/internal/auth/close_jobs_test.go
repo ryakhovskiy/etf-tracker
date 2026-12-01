@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"sync/atomic"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,14 +12,19 @@ import (
 )
 
 // closeProbe is a provider call that never answers until its context ends. It
-// reports when the first call arrives and whether the call ended by cancellation,
-// which is how the tests tell a Close-driven stop from a timeout or a normal end.
+// reports when the first call arrives and, through cancelled, when a call ended by
+// cancellation, which is how the tests tell a Close-driven stop from a timeout or a
+// normal end. The gateways may return to the runner before the transport goroutine
+// has seen the cancellation, so tests wait on the channel instead of reading a flag.
 type closeProbe struct {
 	started   chan struct{}
-	cancelled atomic.Bool
+	cancelled chan struct{}
+	once      sync.Once
 }
 
-func newCloseProbe() *closeProbe { return &closeProbe{started: make(chan struct{}, 1)} }
+func newCloseProbe() *closeProbe {
+	return &closeProbe{started: make(chan struct{}, 1), cancelled: make(chan struct{})}
+}
 
 func (p *closeProbe) hold(ctx context.Context) error {
 	select {
@@ -27,7 +32,7 @@ func (p *closeProbe) hold(ctx context.Context) error {
 	default:
 	}
 	<-ctx.Done()
-	p.cancelled.Store(true)
+	p.once.Do(func() { close(p.cancelled) })
 	return ctx.Err()
 }
 
@@ -54,7 +59,9 @@ func assertCloseStopsJob(t *testing.T, h *Handler, key string, p *closeProbe) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Handler.Close did not return: the running price job is not stopped by Close")
 	}
-	if !p.cancelled.Load() {
+	select {
+	case <-p.cancelled:
+	case <-time.After(5 * time.Second):
 		t.Fatal("the provider call was not cancelled by Close")
 	}
 	h.jobs.mu.Lock()

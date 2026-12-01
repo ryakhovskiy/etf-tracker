@@ -10,7 +10,7 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react
 import { api, APIError } from "../lib/api";
 import { dateLabel } from "../lib/performance";
 import { sourceLabel, type SummaryAsOf } from "../lib/portfolio-summary";
-import { favoriteChange, favoriteIds, favoriteLabel, favoritePrice, favoritesAsOf, reorderFavorites, type Favorite, type FavoritesResponse } from "../lib/favorites";
+import { FAVORITES_CHANGED, favoriteChange, favoriteIds, favoriteLabel, favoritePrice, favoritesAsOf, reorderFavorites, type Favorite, type FavoritesResponse } from "../lib/favorites";
 import { timeLabel } from "./portfolio-metrics";
 
 /** Hold ~300 ms before a drag starts, so a normal swipe still scrolls the page. */
@@ -92,6 +92,12 @@ export function Favorites({ updating, reloadKey = 0, onCountChange }: { updating
   }, [load]);
 
   useEffect(() => { void load(); }, [load, reloadKey]);
+  // The header search stars titles from any page: reload the tiles when it does.
+  useEffect(() => {
+    const reload = () => { void load(); };
+    window.addEventListener(FAVORITES_CHANGED, reload);
+    return () => window.removeEventListener(FAVORITES_CHANGED, reload);
+  }, [load]);
   const wasUpdating = useRef(updating);
   useEffect(() => { if (wasUpdating.current && !updating) void load(); wasUpdating.current = updating; }, [updating, load]);
   useEffect(() => { if (items) notify.current?.(items.length); }, [items]);
@@ -157,7 +163,7 @@ export function Favorites({ updating, reloadKey = 0, onCountChange }: { updating
     {error && <p className="error" role="alert">{error}</p>}
     {notice && <p className="muted" role="status" data-testid="favorites-notice">{notice}</p>}
     {items === null ? (!error && <p className="muted" role="status">Loading favorites…</p>)
-      : items.length === 0 ? <p className="favorites-empty muted" data-testid="favorites-empty">No favorites yet. Star items under Manage items.</p>
+      : items.length === 0 ? <p className="favorites-empty muted" data-testid="favorites-empty">No favorites yet. Search for a title in the top bar and star it.</p>
       : <DndContext id="favorites-dnd" sensors={sensors} collisionDetection={closestCenter} accessibility={{ announcements, screenReaderInstructions: { draggable: REORDER_INSTRUCTIONS } }}
           onDragStart={dragStart} onDragEnd={e => void dragEnd(e)} onDragCancel={dragCancel}>
         <SortableContext items={favoriteIds(items)} strategy={rectSortingStrategy}>

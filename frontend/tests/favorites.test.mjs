@@ -50,8 +50,20 @@ function gridGeometry(t) {
     return { x: index % 2 * 180, y: Math.floor(index / 2) * 110, left: index % 2 * 180, top: Math.floor(index / 2) * 110, right: index % 2 * 180 + 170, bottom: Math.floor(index / 2) * 110 + 100, width: 170, height: 100 };
   });
 }
-async function keyboardMove({ drop = true } = {}) {
+async function keyboardReady() {
+  // The list can paint before its accessibility effects have mounted. Let
+  // React finish those effects and wait for the card's spoken instructions
+  // before beginning a keyboard gesture.
+  await act(async () => {});
   const tile = screen.getAllByTestId('favorite-tile')[0];
+  await waitFor(() => {
+    const ids = (tile.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean);
+    assert.ok(ids.length > 0 && ids.every(id => document.getElementById(id)?.textContent.includes('To reorder')));
+  });
+  return tile;
+}
+async function keyboardMove({ drop = true } = {}) {
+  const tile = await keyboardReady();
   tile.focus();
   fireEvent.keyDown(tile, { key: ' ', code: 'Space' });
   await waitFor(() => assert.match(document.body.textContent, /Picked up favorite .*Position 1 of/));
@@ -144,7 +156,7 @@ test('lifting a favorite keeps the pickup announcement until it moves', async t 
   mockFavorites(t, favoritesAPI([1, 2]));
   mount();
   await screen.findByTestId('favorites-list');
-  const tile = screen.getAllByTestId('favorite-tile')[0];
+  const tile = await keyboardReady();
   tile.focus();
   fireEvent.keyDown(tile, { key: ' ', code: 'Space' });
   await waitFor(() => assert.match(document.body.textContent, /Picked up favorite .*Position 1 of 2/));

@@ -24,7 +24,7 @@ jobs:
     name: Backend checks
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     # Cancel superseded PR checks; every main commit runs its own unlocked gate.
     concurrency:
       group: backend-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
@@ -33,10 +33,10 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7 
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
@@ -47,13 +47,13 @@ jobs:
       - name: Race tests
         run: CGO_ENABLED=1 go test -race ./...
       - name: Lint
-        uses: golangci/golangci-lint-action@v8
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.15.0
           working-directory: backend
           args: --timeout=10m
       - name: Install gosec
-        run: go install github.com/securego/gosec/v2/cmd/gosec@latest
+        run: go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
       - name: Security checks
         run: gosec ./...
 
@@ -61,7 +61,7 @@ jobs:
     name: Frontend checks
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     concurrency:
       group: frontend-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -71,12 +71,12 @@ jobs:
     env:
       NEXT_PUBLIC_API_URL: ""
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7 
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 26.12.0
+          node-version: 22.22.0
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
@@ -98,12 +98,12 @@ jobs:
     env:
       NEXT_PUBLIC_API_URL: ""
     steps:
-      - uses: actions/checkout@v7 
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7 
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 26.12.0
+          node-version: 22.22.0
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
@@ -123,10 +123,14 @@ jobs:
           HOSTNAME=127.0.0.1 PORT=3200 node .next/standalone/server.js > "$RUNNER_TEMP/standalone.log" 2>&1 &
           server_pid=$!
           printf '%s\n' "$server_pid" > "$RUNNER_TEMP/standalone.pid"
-          for ((i=0; i<60; i++)); do
-            kill -0 "$server_pid" 2>/dev/null || { cat "$RUNNER_TEMP/standalone.log"; exit 1; }
-            curl -sf --max-time 2 http://127.0.0.1:3200/ >/dev/null && exit 0
-            echo 'Standalone server not yet ready, still waiting...' >&2
+          for attempt in $(seq 1 60); do
+            if ! kill -0 "$server_pid" 2>/dev/null; then
+              cat "$RUNNER_TEMP/standalone.log"
+              exit 1
+            fi
+            if [ "$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 2 http://127.0.0.1:3200/ || true)" = 200 ]; then
+              exit 0
+            fi
             sleep 1
           done
           cat "$RUNNER_TEMP/standalone.log"
@@ -140,25 +144,25 @@ jobs:
       - name: Stop standalone server
         if: always()
         run: |
-          pid_file="$RUNNER_TEMP/standalone.pid"
-          [ -f "$pid_file" ] || exit 0
-          server_pid=$(cat "$pid_file")
-          kill -0 "$server_pid" 2>/dev/null || exit 0
-
-          standalone_dir=$(realpath "$GITHUB_WORKSPACE/frontend/.next/standalone")
-          if [ "$(readlink -f "/proc/$server_pid/cwd")" != "$standalone_dir" ]; then
-            echo 'Refusing to stop a PID outside this standalone directory' >&2
-            exit 1
-          fi
-
-          kill "$server_pid"
-          for ((i=0; i<60; i++)); do
-            kill -0 "$server_pid" 2>/dev/null || exit 0
-            sleep 0.25
-          done
-
-          if [ "$(readlink -f "/proc/$server_pid/cwd")" = "$standalone_dir" ]; then
-            kill -KILL "$server_pid"
+          if [ -f "$RUNNER_TEMP/standalone.pid" ]; then
+            server_pid=$(cat "$RUNNER_TEMP/standalone.pid")
+            if kill -0 "$server_pid" 2>/dev/null; then
+              standalone_dir=$(realpath "$GITHUB_WORKSPACE/frontend/.next/standalone")
+              if [ "$(readlink -f "/proc/$server_pid/cwd")" != "$standalone_dir" ]; then
+                echo 'Refusing to stop a PID outside this standalone directory' >&2
+                exit 1
+              fi
+              kill "$server_pid"
+              for attempt in $(seq 1 40); do
+                if ! kill -0 "$server_pid" 2>/dev/null; then
+                  exit 0
+                fi
+                sleep 0.25
+              done
+              if [ "$(readlink -f "/proc/$server_pid/cwd")" = "$standalone_dir" ]; then
+                kill -KILL "$server_pid"
+              fi
+            fi
           fi
       - name: Save browser failure evidence
         if: failure()
@@ -172,55 +176,19 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  eligible:
-    name: Release eligibility
+  release:
+    name: Publish and deploy
     needs: [backend, frontend, browser]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      current: ${{ steps.current.outputs.current }}
-    # Check before joining deploy-main so an older slow gate run cannot displace
-    # a newer pending release. Lookup failures must fail, rather than skip.
-    steps:
-      - name: Check main before entering the release queue
-        id: current
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EXPECTED_SHA: ${{ github.sha }}
-        run: |
-          git init "$RUNNER_TEMP/release-source"
-          git -C "$RUNNER_TEMP/release-source" remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
-          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
-          main_ref=$(git -C "$RUNNER_TEMP/release-source" -c "http.extraHeader=AUTHORIZATION: basic $auth" ls-remote --exit-code origin refs/heads/main)
-          read -r main_sha main_branch <<< "$main_ref"
-          if [[ ! "$main_sha" =~ ^[0-9a-f]{40}$ || "$main_branch" != refs/heads/main ]]; then
-            echo 'Could not resolve a valid main HEAD' >&2
-            exit 1
-          fi
-          if [ "$main_sha" != "$EXPECTED_SHA" ]; then
-            echo '::notice::newer commit on main; skipping'
-            echo 'current=false' >> "$GITHUB_OUTPUT"
-          else
-            echo 'current=true' >> "$GITHUB_OUTPUT"
-          fi
-
-  release:
-    name: Publish and deploy
-    needs: eligible
-    if: needs.eligible.outputs.current == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40
     environment:
       name: production
       url: ${{ vars.PUBLIC_URL }}
     # Hold ONE lock from the stale check through both :latest pushes, SSH and
     # the live check. Separate image/deploy locks allow mismatched releases.
     # GitHub keeps one running and one pending job; superseded pending releases
-    # may be replaced. Eligibility filters stale runs before the queue; this
-    # in-lock guard checks again because main can advance while waiting. A stale
-    # eligibility result shows release skipped. If main is ever left undeployed,
-    # use Run workflow on main to retry the current head through the full gate.
+    # may be replaced. The guard also skips slow older gates after main moves.
     concurrency:
       group: deploy-main
       cancel-in-progress: false
@@ -246,21 +214,21 @@ jobs:
           else
             echo 'deploy=true' >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.current.outputs.deploy == 'true'
         with:
           persist-credentials: false
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         if: steps.current.outputs.deploy == 'true'
       - name: Sign in to Docker Hub
         if: steps.current.outputs.deploy == 'true'
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: Publish backend
         if: steps.current.outputs.deploy == 'true'
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ./backend
           platforms: linux/amd64
@@ -270,7 +238,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=backend
       - name: Publish frontend
         if: steps.current.outputs.deploy == 'true'
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ./frontend
           platforms: linux/amd64
@@ -300,15 +268,44 @@ jobs:
             -o StrictHostKeyChecking=yes \
             -o "UserKnownHostsFile=$RUNNER_TEMP/etracker-deploy/known_hosts" \
             -p "$DEPLOY_SSH_PORT" "$DEPLOY_SSH_USER@$DEPLOY_SSH_HOST" < /dev/null
-      - name: Check public deployment
+      - name: Verify the public build
         if: steps.current.outputs.deploy == 'true'
         env:
           PUBLIC_URL: ${{ vars.PUBLIC_URL }}
+          EXPECTED_SHA: ${{ github.sha }}
         run: |
-          : "${PUBLIC_URL:?Missing PUBLIC_URL}"
-          for ((i=0; i<60; i++)); do
-            curl -sf --max-time 2 "$PUBLIC_URL" >/dev/null && exit 0
-            sleep 0.5
-          done
-          echo 'Public deployment did not return HTTP 200 after 60 attempts' >&2
-          exit 1
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          base = os.environ["PUBLIC_URL"].rstrip("/")
+          parsed = urllib.parse.urlsplit(base)
+          if parsed.scheme != "https" or not parsed.netloc or parsed.query or parsed.fragment:
+              raise SystemExit("PUBLIC_URL must be an HTTPS site URL without a query or fragment")
+          expected = os.environ["EXPECTED_SHA"]
+          deadline = time.monotonic() + 180
+          while time.monotonic() < deadline:
+              request = urllib.request.Request(base + "/sw.js", headers={"Cache-Control": "no-cache"})
+              try:
+                  with urllib.request.urlopen(request, timeout=min(10, deadline - time.monotonic())) as response:
+                      source = response.read().decode("utf-8")
+                  match = re.search(r'^const VERSION = ("[^"\n]*");$', source, re.MULTILINE)
+                  if match and json.loads(match[1]) == expected:
+                      print("Public /sw.js serves " + expected)
+                      break
+                  print("Waiting for the new service-worker VERSION", flush=True)
+              except (OSError, UnicodeError, urllib.error.URLError) as error:
+                  print("Waiting for public /sw.js: " + str(error), flush=True)
+              time.sleep(min(5, max(0, deadline - time.monotonic())))
+          else:
+              raise SystemExit("Public /sw.js did not serve " + expected + " within 180 seconds")
+          PY
+      - name: Remove SSH credentials
+        if: always() && steps.current.outputs.deploy == 'true'
+        run: |
+          rm -f -- "$RUNNER_TEMP/etracker-deploy/id_ed25519" "$RUNNER_TEMP/etracker-deploy/known_hosts"

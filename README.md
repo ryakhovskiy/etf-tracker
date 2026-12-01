@@ -90,7 +90,6 @@ Log in using your existing administrative access, as the user that normally runs
 
 ```sh
 sudo adduser --disabled-password ghdep
-sudo usermod -aG docker ghdep
 sudo chown ghdep:ghdep /opt/etracker/restart.sh
 sudo chmod 750 /opt/etracker/restart.sh
 sudo vi /etc/ssh/sshd_config
@@ -293,7 +292,7 @@ GitHub may need one workflow run before these checks appear in the selector. Do 
 
 ### 6. First run, redeployment and rollback
 
-After the setup, push `main` or merge a PR. In **Actions → CI and deployment**, open the run and watch the three gate jobs. **Release eligibility** then checks that the run's SHA is still the current `main` HEAD before it can join the release queue. **Publish and deploy** checks again after acquiring the release lock, builds and pushes both images, invokes the restricted SSH key, and checks `PUBLIC_URL` for reachability. 
+After the setup, push `main` or merge a PR. In **Actions → CI and deployment**, open the run and watch the three gate jobs. **Publish and deploy** then checks that the run's SHA is still the current `main` HEAD, builds and pushes both images, invokes the restricted SSH key, and polls the public `/sw.js` every five seconds for up to three minutes. Success requires its exact `const VERSION` to equal the run's full git SHA. A successful container restart alone does not pass this check. Browser failures attach the Playwright HTML report, screenshots, traces, and available standalone-server log for seven days.
 
 The first rollout of this change also includes migration **00019**, which permanently removes duplicate quote rows. Migrations run automatically when the backend starts. This workflow does not create database backups; reverting application code does not restore deleted rows.
 
@@ -315,13 +314,13 @@ The revert receives a new SHA and passes through the full workflow before replac
 | Symptom | What to check |
 | --- | --- |
 | Release waits for approval or is rejected by an environment rule | Confirm `production` exists, allows branch `main`, and has the intended reviewer settings. |
-| Successful run says `newer commit on main; skipping`, or release is skipped | Expected when `main` moved while an older run was testing or queued. **Release eligibility** filters stale runs before they enter the queue, so an older slow gate cannot displace a newer pending release; a stale result shows **Publish and deploy** (`release`) as skipped. The in-lock check repeats this after any queue wait and skips privileged steps if main moved again. Both checks fail closed on lookup errors and also apply to manual runs. Follow the current `main` run. |
-| A pending release is replaced or canceled | Gate jobs run independently for every main commit. A single `deploy-main` lock covers image publication, SSH restart, and public verification together. GitHub allows one running and one pending job in a concurrency group; a newer pending job may replace the older pending one. Running releases are not canceled. PR checks cancel older checks for that PR. If in the rare case no run deployed the current main HEAD, use **Run workflow** on **main** to retry it through all checks. |
+| Successful run says `newer commit on main; skipping` | Expected when `main` moved while an older run was testing or queued. Its privileged steps are skipped successfully; follow the current `main` run. The same guard applies to manual runs. |
+| A pending release is replaced or canceled | Gate jobs run independently for every main commit. A single `deploy-main` lock covers image publication, SSH restart, and public verification together. GitHub allows one running and one pending job in a concurrency group; a newer pending job may replace the older pending one. Running releases are not canceled. PR checks cancel older checks for that PR. |
 | Host key verification fails | Independently reverify the server fingerprint, host and port, then update `DEPLOY_SSH_KNOWN_HOSTS`. A changed host key needs investigation before replacing the secret. |
 | `Permission denied (publickey)` | Check the username, matching key pair, public-key line, file ownership, directory/file modes, and SSH daemon authentication log. The private key secret needs its complete multiline contents. |
 | SSH succeeds but release fails | Run the existing restart script through trusted administrative access and inspect its output and Docker permissions. It must not prompt and must propagate failed pulls/starts as a non-zero exit code. |
 | Docker Hub 401/denied | Check the username, token expiry, Read & Write permissions, and access to both fixed image repository names. |
-| The public deployment check times out | Confirm the configured `PUBLIC_URL` returns HTTP 200 to the Actions runner. Check DNS, TLS, the reverse proxy, and the server restart logs. |
+| The public SHA check times out | Check `PUBLIC_URL`, DNS, TLS, reverse proxy, server pull/recreate logs, and the public `/sw.js`. A CDN must respect its no-cache headers. It must serve the expected SHA, rather than an old image or an access/login page. A private site access challenge must allow this endpoint to be fetched by Actions. |
 | One image push fails after the other succeeds | The server restart is skipped, but one `latest` tag may already have changed. Fix the push failure and rerun the current main workflow to publish a matching pair before any manual restart. |
 | A gate is red | Open its log first. Fix the failing test, typecheck, lint or browser issue; the release cannot bypass the gate. |
 

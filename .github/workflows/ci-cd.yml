@@ -176,10 +176,43 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  release:
-    name: Publish and deploy
+  eligible:
+    name: Release eligibility
     needs: [backend, frontend, browser]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      current: ${{ steps.current.outputs.current }}
+    # Check before joining deploy-main so an older slow gate run cannot displace
+    # a newer pending release. Lookup failures must fail, rather than skip.
+    steps:
+      - name: Check main before entering the release queue
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          git init "$RUNNER_TEMP/release-source"
+          git -C "$RUNNER_TEMP/release-source" remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          main_ref=$(git -C "$RUNNER_TEMP/release-source" -c "http.extraHeader=AUTHORIZATION: basic $auth" ls-remote --exit-code origin refs/heads/main)
+          read -r main_sha main_branch <<< "$main_ref"
+          if [[ ! "$main_sha" =~ ^[0-9a-f]{40}$ || "$main_branch" != refs/heads/main ]]; then
+            echo 'Could not resolve a valid main HEAD' >&2
+            exit 1
+          fi
+          if [ "$main_sha" != "$EXPECTED_SHA" ]; then
+            echo '::notice::newer commit on main; skipping'
+            echo 'current=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'current=true' >> "$GITHUB_OUTPUT"
+          fi
+
+  release:
+    name: Publish and deploy
+    needs: eligible
+    if: needs.eligible.outputs.current == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 40
     environment:
@@ -188,7 +221,10 @@ jobs:
     # Hold ONE lock from the stale check through both :latest pushes, SSH and
     # the live check. Separate image/deploy locks allow mismatched releases.
     # GitHub keeps one running and one pending job; superseded pending releases
-    # may be replaced. The guard also skips slow older gates after main moves.
+    # may be replaced. Eligibility filters stale runs before the queue; this
+    # in-lock guard checks again because main can advance while waiting. A stale
+    # eligibility result shows release skipped. If main is ever left undeployed,
+    # use Run workflow on main to retry the current head through the full gate.
     concurrency:
       group: deploy-main
       cancel-in-progress: false

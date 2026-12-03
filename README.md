@@ -186,7 +186,7 @@ GitHub may need one workflow run before these checks appear in the selector. Do 
 
 ### 6. First run, redeployment and rollback
 
-After the setup, push `main` or merge a PR. In **Actions → CI and deployment**, open the run and watch the three gate jobs. **Release eligibility** then checks that the run's SHA is still the current `main` HEAD before it can join the release queue. **Publish and deploy** checks again after acquiring the release lock, builds and pushes both images, invokes the restricted SSH key, and polls the public `/sw.js` every five seconds for up to three minutes. Success requires its exact `const VERSION` to equal the run's full git SHA. A successful container restart alone does not pass this check. Browser failures attach the Playwright HTML report, screenshots, traces, and available standalone-server log for seven days.
+After the setup, push `main` or merge a PR. In **Actions → CI and deployment**, open the run and watch the three gate jobs. **Release eligibility** then checks that the run's SHA is still the current `main` HEAD before it can join the release queue. **Publish and deploy** checks again after acquiring the release lock, builds and pushes both images, invokes the restricted SSH key, and checks `PUBLIC_URL` for reachability. 
 
 The first rollout of this change also includes migration **00019**, which permanently removes duplicate quote rows. Migrations run automatically when the backend starts. This workflow does not create database backups; reverting application code does not restore deleted rows.
 
@@ -214,7 +214,7 @@ The revert receives a new SHA and passes through the full workflow before replac
 | `Permission denied (publickey)` | Check the username, matching key pair, public-key line, file ownership, directory/file modes, and SSH daemon authentication log. The private key secret needs its complete multiline contents. |
 | SSH succeeds but release fails | Run the existing restart script through trusted administrative access and inspect its output and Docker permissions. It must not prompt and must propagate failed pulls/starts as a non-zero exit code. |
 | Docker Hub 401/denied | Check the username, token expiry, Read & Write permissions, and access to both fixed image repository names. |
-| The public SHA check times out | Check `PUBLIC_URL`, DNS, TLS, reverse proxy, server pull/recreate logs, and the public `/sw.js`. A CDN must respect its no-cache headers. It must serve the expected SHA, rather than an old image or an access/login page. A private site access challenge must allow this endpoint to be fetched by Actions. |
+| The public deployment check times out | Confirm the configured `PUBLIC_URL` returns HTTP 200 to the Actions runner. Check DNS, TLS, the reverse proxy, and the server restart logs. |
 | One image push fails after the other succeeds | The server restart is skipped, but one `latest` tag may already have changed. Fix the push failure and rerun the current main workflow to publish a matching pair before any manual restart. |
 | A gate is red | Open its log first. Fix the failing test, typecheck, lint or browser issue; the release cannot bypass the gate. |
 

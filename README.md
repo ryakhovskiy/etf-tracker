@@ -90,6 +90,7 @@ Log in using your existing administrative access, as the user that normally runs
 
 ```sh
 sudo adduser --disabled-password ghdep
+sudo usermod -aG docker ghdep
 sudo chown ghdep:ghdep /opt/etracker/restart.sh
 sudo chmod 750 /opt/etracker/restart.sh
 sudo vi /etc/ssh/sshd_config

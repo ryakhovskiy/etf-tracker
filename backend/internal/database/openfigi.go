@@ -16,11 +16,11 @@ func (s *Store) MatchOnline(ctx context.Context, user string, portfolio int64, r
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if _, err = conn.ExecContext(ctx, "BEGIN"); err != nil {
 		return err
 	}
-	defer conn.ExecContext(context.Background(), "ROLLBACK")
+	defer func() { _, _ = conn.ExecContext(context.Background(), "ROLLBACK") }()
 	if portfolio != 0 {
 		if err = owns(ctx, conn, user, portfolio); err != nil {
 			return err
@@ -28,7 +28,7 @@ func (s *Store) MatchOnline(ctx context.Context, user string, portfolio int64, r
 	}
 	for i := range rows {
 		r := &rows[i]
-		err = conn.QueryRowContext(ctx, `SELECT id,EXISTS(SELECT 1 FROM portfolio_items WHERE portfolio_id=? AND instrument_id=i.id) FROM instruments i WHERE figi=NULLIF(?,'') OR isin=NULLIF(?,'') OR wkn=NULLIF(?,'') OR av_symbol=NULLIF(?,'') OR yahoo_symbol=NULLIF(?,'') ORDER BY id LIMIT 1`, portfolio, r.FIGI, r.ISIN, r.WKN, r.AVSymbol, r.YahooSymbol).Scan(&r.ExistingInstrumentID, &r.InPortfolio)
+		err = conn.QueryRowContext(ctx, `SELECT id,EXISTS(SELECT 1 FROM portfolio_items WHERE portfolio_id=? AND instrument_id=i.id),EXISTS(SELECT 1 FROM favorites WHERE user_id=? AND instrument_id=i.id) FROM instruments i WHERE figi=NULLIF(?,'') OR isin=NULLIF(?,'') OR wkn=NULLIF(?,'') OR av_symbol=NULLIF(?,'') OR yahoo_symbol=NULLIF(?,'') ORDER BY id LIMIT 1`, portfolio, user, r.FIGI, r.ISIN, r.WKN, r.AVSymbol, r.YahooSymbol).Scan(&r.ExistingInstrumentID, &r.InPortfolio, &r.Favorite)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
@@ -59,17 +59,17 @@ func (s *Store) SaveOnlineInstrument(ctx context.Context, r marketdata.Result) (
 		for rows.Next() {
 			var found int64
 			if err = rows.Scan(&found); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return err
 			}
 			if id != 0 && id != found {
-				rows.Close()
+				_ = rows.Close()
 				return invalidField("instrument", "Identifiers refer to different instruments.")
 			}
 			id = found
 		}
 		err = rows.Err()
-		rows.Close()
+		_ = rows.Close()
 		if err != nil {
 			return err
 		}

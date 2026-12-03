@@ -20,7 +20,7 @@ func TestLegacyDatabaseMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 	initial, err := migrations.ReadFile("migrations/00001_initial.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -45,7 +45,7 @@ func TestLegacyDatabaseMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 	if user, err := store.UserByID(ctx, "user"); err != nil || user.Email != "user@example.com" {
 		t.Fatalf("legacy user lost: %v %v", user, err)
 	}
@@ -72,7 +72,7 @@ func TestLegacyDatabaseMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reopened.Close()
+	defer func() { _ = reopened.Close() }()
 	if err := reopened.CheckSession(ctx, "fresh", "user"); err != nil {
 		t.Fatalf("reopening lost session: %v", err)
 	}
@@ -89,7 +89,7 @@ func TestMigrationDownAndUp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 	ctx := context.Background()
 	provider, err := store.migrationProvider()
 	if err != nil {
@@ -120,7 +120,7 @@ func TestSessionExpiryAndSubjectBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 	ctx := context.Background()
 	user, err := store.UpsertGoogleUser(ctx, "user", "user@example.com", "", "")
 	if err != nil {
@@ -223,7 +223,7 @@ func TestDedupePriceQuotesMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	have := map[int64]bool{}
 	for rows.Next() {
 		var id int64

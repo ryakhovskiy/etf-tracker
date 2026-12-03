@@ -31,7 +31,10 @@ func pollDividend(ctx context.Context, handler http.Handler, cookies []*http.Coo
 	handler.ServeHTTP(w, r)
 	res := dividendPoll{code: w.Code, body: w.Body.String()}
 	if w.Code == 200 {
-		json.Unmarshal(w.Body.Bytes(), &res.job)
+		if err := json.Unmarshal(w.Body.Bytes(), &res.job); err != nil {
+			// No *testing.T here (runs in goroutines): surface it through the body the tests assert on.
+			res.body = "undecodable job response: " + err.Error() + ": " + res.body
+		}
 	}
 	return res
 }

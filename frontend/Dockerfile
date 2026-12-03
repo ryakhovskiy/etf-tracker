@@ -10,6 +10,10 @@ COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1 \
     NEXT_PUBLIC_API_URL="" \
     API_PROXY_URL=http://backend:9000
+# Optional. CI passes the git SHA so the served /sw.js VERSION identifies the deployed commit.
+# Without it (build.sh) next.config.mjs falls back to a timestamp.
+ARG BUILD_ID=""
+ENV BUILD_ID=${BUILD_ID}
 RUN mkdir -p public && npm run build
 
 FROM node:22-alpine AS runtime

@@ -33,7 +33,7 @@ func qaQuoteIDs(t *testing.T, s *Store) []int64 {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ids []int64
 	for rows.Next() {
 		var id int64

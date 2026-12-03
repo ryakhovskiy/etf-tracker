@@ -69,7 +69,9 @@ func TestEulerpoolMigrationKeepsDataAndForeignKeys(t *testing.T) {
 	if err != nil || rows.Next() {
 		t.Fatal("foreign_key_check not clean", err)
 	}
-	rows.Close()
+	if err := rows.Close(); err != nil {
+		t.Fatal(err)
+	}
 	exec("INSERT INTO instruments(type,name,ticker,isin,source) VALUES('ETF','E','E','IE00B4X9L534','EULERPOOL')")
 	if _, err = s.db.Exec("INSERT INTO instruments(type,name,ticker,isin,source) VALUES('ETF','E','E','XX','BOGUS')"); err == nil {
 		t.Fatal("source CHECK lost")

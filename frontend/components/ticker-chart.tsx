@@ -72,9 +72,12 @@ export function TickerChart({ chart }: { chart: InstrumentChart }) {
   const last = Math.max(dayMs(chart.to), first);
   const bounds: ChartRange = [first, last === first ? first + chartDay - 1 : last];
   const hidden = chart.buys.length - buyMarkers(chart.points, chart.buys).length;
-  return <ChartShell title="Price in € and your buys" bounds={bounds} plotLabel="Price chart" helpId="ticker-chart-help"
+  // A title the user does not hold has no buys: no marker legend and no mention of buys.
+  const held = chart.buys.length > 0;
+  const legend = <div className="chart-legend" role="group" aria-label="Chart legend"><span><i className="buy-legend performance-positive"/>Buy at or below the day's close</span><span><i className="buy-legend performance-negative"/>Buy above the day's close</span>{hidden > 0 && <span>{hidden} {hidden === 1 ? "buy is" : "buys are"} older than the first stored price and not shown</span>}</div>;
+  return <ChartShell title={held ? "Price in € and your buys" : "Price in €"} bounds={bounds} plotLabel="Price chart" helpId="ticker-chart-help"
     summary={({ range }) => <PeriodChange chart={chart} range={range}/>}
-    footer={<div className="chart-legend" role="group" aria-label="Chart legend"><span><i className="buy-legend performance-positive"/>Buy at or below the day's close</span><span><i className="buy-legend performance-negative"/>Buy above the day's close</span>{hidden > 0 && <span>{hidden} {hidden === 1 ? "buy is" : "buys are"} older than the first stored price and not shown</span>}</div>}>
+    footer={held ? legend : undefined}>
     {({ range, dragging }) => chart.points.length ? <TickerPlot chart={chart} domain={range} dragging={dragging}/> : <div className="chart-empty" role="status">No prices stored for this title yet.</div>}
   </ChartShell>;
 }

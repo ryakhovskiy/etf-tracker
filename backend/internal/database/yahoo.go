@@ -73,7 +73,7 @@ func (s *Store) History(ctx context.Context, id int64, provider, from, to string
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := []HistoryPoint{}
 	for rows.Next() {
 		var p HistoryPoint

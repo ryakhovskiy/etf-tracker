@@ -43,10 +43,14 @@ type Handler struct {
 	dividends   *dividendSync
 	figi        marketdata.Service
 	frontendURL string
-	google      *googleClient
-	store       *database.Store
-	tokens      *tokenManager
-	logger      *slog.Logger
+	// searchDelayMS is the online-search pause delivered by GET /api/config/search.
+	searchDelayMS int
+	// starQuoteWait overrides starQuoteTimeout (tests); zero means the default.
+	starQuoteWait time.Duration
+	google        *googleClient
+	store         *database.Store
+	tokens        *tokenManager
+	logger        *slog.Logger
 	// chart remembers the ticker charts' Yahoo history requests; the zero value works.
 	chart tickerChartState
 	// clock drives the summary refresh decisions (freshness and throttle); nil means time.Now.
@@ -111,12 +115,13 @@ func NewHandler(cfg config.Config, store *database.Store, logger *slog.Logger) *
 	avGateway.Log = logger
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	drainCtx, drainStop := context.WithCancel(context.Background())
-	h := &Handler{ctx: bgCtx, cancel: bgCancel, drain: drainCtx, drainStop: drainStop, ep: ep, yahoo: yahoo, primary: primary, profileTTL: profileTTL, av: avGateway, fx: &marketdata.FXService{Store: store, Provider: fxProvider, ProviderKey: fxKey, Now: time.Now}, jobs: &priceJobs{entries: map[string]*priceJob{}}, figi: marketdata.Service{Provider: provider, Codes: codes}, frontendURL: cfg.FrontendURL, google: newGoogleClient(cfg, logger), store: store, tokens: newTokenManager(cfg, store), logger: logger}
+	h := &Handler{ctx: bgCtx, cancel: bgCancel, drain: drainCtx, drainStop: drainStop, ep: ep, yahoo: yahoo, primary: primary, profileTTL: profileTTL, av: avGateway, fx: &marketdata.FXService{Store: store, Provider: fxProvider, ProviderKey: fxKey, Now: time.Now}, jobs: &priceJobs{entries: map[string]*priceJob{}}, figi: marketdata.Service{Provider: provider, Codes: codes}, frontendURL: cfg.FrontendURL, searchDelayMS: cfg.SearchOnlineDelayMS, google: newGoogleClient(cfg, logger), store: store, tokens: newTokenManager(cfg, store), logger: logger}
 	h.dividends = newDividendSync(h)
 	return h
 }
 
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
+	h.registerConfigRoutes(mux)
 	h.registerPortfolioRoutes(mux)
 	h.registerTransactionRoutes(mux)
 	h.registerImportRoutes(mux)
@@ -192,8 +197,8 @@ func (h *Handler) googleLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not create OAuth verifier", http.StatusInternalServerError)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: stateCookie, Value: state, Path: "/", HttpOnly: true, Secure: h.tokens.secure, SameSite: http.SameSiteLaxMode, MaxAge: 600})
-	http.SetCookie(w, &http.Cookie{Name: verifierCookie, Value: verifier, Path: "/", HttpOnly: true, Secure: h.tokens.secure, SameSite: http.SameSiteLaxMode, MaxAge: 600})
+	http.SetCookie(w, &http.Cookie{Name: stateCookie, Value: state, Path: "/", HttpOnly: true, Secure: h.tokens.secure, SameSite: http.SameSiteLaxMode, MaxAge: 600})       // #nosec G124 -- Secure follows config: production config rejects non-HTTPS URLs, local http dev needs it off
+	http.SetCookie(w, &http.Cookie{Name: verifierCookie, Value: verifier, Path: "/", HttpOnly: true, Secure: h.tokens.secure, SameSite: http.SameSiteLaxMode, MaxAge: 600}) // #nosec G124 -- Secure follows config: production config rejects non-HTTPS URLs, local http dev needs it off
 	http.Redirect(w, r, h.google.authorizationURL(state, pkceChallenge(verifier)), http.StatusFound)
 }
 
@@ -305,6 +310,6 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) clearOAuthCookies(w http.ResponseWriter) {
 	for _, name := range []string{stateCookie, verifierCookie} {
-		http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", HttpOnly: true, Secure: h.tokens.secure, SameSite: http.SameSiteLaxMode, MaxAge: -1})
+		http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", HttpOnly: true, Secure: h.tokens.secure, SameSite: http.SameSiteLaxMode, MaxAge: -1}) // #nosec G124 -- Secure follows config: production config rejects non-HTTPS URLs, local http dev needs it off
 	}
 }

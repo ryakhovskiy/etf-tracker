@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"holdings/backend/internal/marketdata"
 )
 
 // favoritePortfolio creates a portfolio for user holding the instruments.
@@ -85,9 +87,13 @@ func TestFavoritesStarOrderUnstarAndCompaction(t *testing.T) {
 	if got := favoriteOrder(t, s, "alice"); !reflect.DeepEqual(got, []int64{3, 1, 4}) {
 		t.Fatalf("append after compaction %v", got)
 	}
-	// An instrument outside the user's portfolios cannot be starred.
-	if _, err := s.StarFavorite(ctx, "alice", 5); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("unheld star: %v", err)
+	// Favorites are independent of portfolios: an instrument that no portfolio of
+	// the user holds can be starred too, and appends like any other.
+	if pos, err := s.StarFavorite(ctx, "alice", 5); err != nil || pos != 3 {
+		t.Fatalf("unheld star: %d %v", pos, err)
+	}
+	if got := favoriteOrder(t, s, "alice"); !reflect.DeepEqual(got, []int64{3, 1, 4, 5}) {
+		t.Fatalf("unheld star order %v", got)
 	}
 	if _, err := s.StarFavorite(ctx, "alice", 999999); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown instrument star: %v", err)
@@ -126,51 +132,43 @@ func TestFavoritesStaleOrderChangesNothing(t *testing.T) {
 	}
 }
 
-func TestFavoritesCascadeOnItemAndPortfolioDelete(t *testing.T) {
+func TestFavoritesSurviveItemAndPortfolioRemoval(t *testing.T) {
 	s := featureStore(t)
 	ctx := context.Background()
 	a := favoritePortfolio(t, s, "alice", "A", 1, 2, 3)
 	b := favoritePortfolio(t, s, "alice", "B", 2, 4)
 	star(t, s, "alice", 1, 2, 3, 4)
+	want := []int64{1, 2, 3, 4}
 
-	// 2 is also in B: removing it from A keeps the favorite.
-	if err := s.RemoveItem(ctx, "alice", a, 2); err != nil {
-		t.Fatal(err)
+	// Removing an item never un-stars it, whether or not another portfolio holds it.
+	for _, item := range []int64{2, 1} {
+		if err := s.RemoveItem(ctx, "alice", a, item); err != nil {
+			t.Fatal(err)
+		}
+		if got := favoriteOrder(t, s, "alice"); !reflect.DeepEqual(got, want) {
+			t.Fatalf("removing %d changed the favorites: %v", item, got)
+		}
 	}
-	if got := favoriteOrder(t, s, "alice"); !reflect.DeepEqual(got, []int64{1, 2, 3, 4}) {
-		t.Fatalf("still held elsewhere %v", got)
-	}
-	// 1 is in no other portfolio: removed and positions compacted.
-	if err := s.RemoveItem(ctx, "alice", a, 1); err != nil {
-		t.Fatal(err)
-	}
-	if got := favoriteOrder(t, s, "alice"); !reflect.DeepEqual(got, []int64{2, 3, 4}) {
-		t.Fatalf("last holder removed %v", got)
-	}
-	// A refused removal (item has transactions) changes nothing.
+	// A refused removal (item has transactions) changes nothing either.
 	if _, err := s.CreateTransaction(ctx, "alice", a, TransactionInput{Date: "2026-11-02", Lines: []TransactionLine{{InstrumentID: 3, Amount: "100", Price: "100", Quantity: "1"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.RemoveItem(ctx, "alice", a, 3); !errors.Is(err, ErrItemHasTransactions) {
 		t.Fatal(err)
 	}
-	if got := favoriteOrder(t, s, "alice"); !reflect.DeepEqual(got, []int64{2, 3, 4}) {
+	if got := favoriteOrder(t, s, "alice"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("refused removal changed favorites %v", got)
 	}
-	// Deleting B drops 2 and 4 (2 left A earlier, so only B held it); 3 stays via A.
-	if err := s.DeletePortfolio(ctx, "alice", b); err != nil {
-		t.Fatal(err)
+	// Deleting portfolios keeps every star, even those no portfolio holds any more.
+	for _, id := range []int64{b, a} {
+		if err := s.DeletePortfolio(ctx, "alice", id); err != nil {
+			t.Fatal(err)
+		}
+		if got := favoriteOrder(t, s, "alice"); !reflect.DeepEqual(got, want) {
+			t.Fatalf("deleting portfolio %d changed the favorites: %v", id, got)
+		}
 	}
-	if got := favoriteOrder(t, s, "alice"); !reflect.DeepEqual(got, []int64{3}) {
-		t.Fatalf("portfolio delete %v", got)
-	}
-	if err := s.DeletePortfolio(ctx, "alice", a); err != nil {
-		t.Fatal(err)
-	}
-	if got := favoriteOrder(t, s, "alice"); len(got) != 0 {
-		t.Fatalf("all portfolios gone %v", got)
-	}
-	// A refused delete (unknown/foreign portfolio) leaves favorites alone.
+	// A refused delete (foreign portfolio) leaves favorites alone.
 	c := favoritePortfolio(t, s, "bob", "C", 1)
 	star(t, s, "bob", 1)
 	if err := s.DeletePortfolio(ctx, "alice", c); !errors.Is(err, ErrNotFound) {
@@ -179,19 +177,42 @@ func TestFavoritesCascadeOnItemAndPortfolioDelete(t *testing.T) {
 	if got := favoriteOrder(t, s, "bob"); !reflect.DeepEqual(got, []int64{1}) {
 		t.Fatalf("foreign delete changed favorites %v", got)
 	}
-}
-
-func TestFavoritesPortfolioDeleteKeepsFavoriteHeldElsewhere(t *testing.T) {
-	s := featureStore(t)
-	ctx := context.Background()
-	a := favoritePortfolio(t, s, "alice", "A", 1, 2)
-	favoritePortfolio(t, s, "alice", "B", 2)
-	star(t, s, "alice", 1, 2)
-	if err := s.DeletePortfolio(ctx, "alice", a); err != nil {
+	// Only the user's own un-star removes one.
+	if err := s.UnstarFavorite(ctx, "alice", 2); err != nil {
 		t.Fatal(err)
 	}
-	if got := favoriteOrder(t, s, "alice"); !reflect.DeepEqual(got, []int64{2}) {
-		t.Fatalf("%v", got)
+	if got := favoriteOrder(t, s, "alice"); !reflect.DeepEqual(got, []int64{1, 3, 4}) {
+		t.Fatalf("manual unstar %v", got)
+	}
+}
+
+func TestFavoriteReadsOneTitleWithItsFigures(t *testing.T) {
+	s := featureStore(t)
+	ctx := context.Background()
+	star(t, s, "alice", 2, 1)
+	f, err := s.Favorite(ctx, "alice", 1)
+	if err != nil || f.InstrumentID != 1 || f.Position != 1 || f.Name == "" || f.Ticker == "" || !reflect.DeepEqual(f.Reasons, []string{"NO_QUOTE"}) {
+		t.Fatalf("%+v %v", f, err)
+	}
+	if _, err = s.Favorite(ctx, "alice", 3); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unstarred title: %v", err)
+	}
+	if _, err = s.Favorite(ctx, "bob", 1); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("another user's star: %v", err)
+	}
+	if has, err := s.HasQuote(ctx, 1); err != nil || has {
+		t.Fatalf("HasQuote before any quote: %v %v", has, err)
+	}
+	q := summaryTestQuote(1, "10.0000", "9.0000")
+	q.QuoteDate, q.FetchedAt = "2026-11-13", time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
+	if err = s.SaveQuote(ctx, q, ""); err != nil {
+		t.Fatal(err)
+	}
+	if has, err := s.HasQuote(ctx, 1); err != nil || !has {
+		t.Fatalf("HasQuote after a quote: %v %v", has, err)
+	}
+	if f, err = s.Favorite(ctx, "alice", 1); err != nil || f.PriceEUR == nil || *f.PriceEUR != "10.0000" {
+		t.Fatalf("%+v %v", f, err)
 	}
 }
 
@@ -201,12 +222,20 @@ func TestFavoritesUserIsolation(t *testing.T) {
 	a := favoritePortfolio(t, s, "alice", "A", 1, 2)
 	favoritePortfolio(t, s, "bob", "B", 2, 3)
 	star(t, s, "alice", 1, 2)
-	// bob holds 2 but not 1.
-	if _, err := s.StarFavorite(ctx, "bob", 1); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("starred another user's title: %v", err)
-	}
+	// Bob does not hold 1, but the title exists, so he can star it for himself.
+	// Alice's stars are untouched and bob sees only his own.
 	if got := favoriteOrder(t, s, "bob"); len(got) != 0 {
 		t.Fatalf("bob sees %v", got)
+	}
+	star(t, s, "bob", 1)
+	if got := favoriteOrder(t, s, "bob"); !reflect.DeepEqual(got, []int64{1}) {
+		t.Fatalf("bob %v", got)
+	}
+	if err := s.UnstarFavorite(ctx, "bob", 1); err != nil {
+		t.Fatal(err)
+	}
+	if got := favoriteOrder(t, s, "alice"); !reflect.DeepEqual(got, []int64{1, 2}) {
+		t.Fatalf("bob's un-star reached alice: %v", got)
 	}
 	if err := s.UnstarFavorite(ctx, "bob", 2); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unstarred another user's favorite: %v", err)
@@ -363,5 +392,106 @@ func TestFavoritesJoinTheRefreshSet(t *testing.T) {
 	}
 	if got := ids("alice"); !reflect.DeepEqual(got, []int64{1}) {
 		t.Fatalf("after unstar %v", got)
+	}
+}
+
+func TestSearchAndMatchOnlineCarryTheCallersFavoriteFlag(t *testing.T) {
+	s := featureStore(t)
+	ctx := context.Background()
+	p := favoritePortfolio(t, s, "alice", "A", 1)
+	star(t, s, "alice", 1, 2) // 1 is held and starred, 2 is starred only
+	search := func(user string, portfolio int64) map[int64]Instrument {
+		t.Helper()
+		out := map[int64]Instrument{}
+		for _, id := range []int64{1, 2} {
+			var ticker string
+			if err := s.db.QueryRowContext(ctx, "SELECT ticker FROM instruments WHERE id=?", id).Scan(&ticker); err != nil {
+				t.Fatal(err)
+			}
+			list, err := s.Search(ctx, user, ticker, portfolio)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, i := range list {
+				if i.ID == id {
+					out[id] = i
+				}
+			}
+		}
+		return out
+	}
+	got := search("alice", p)
+	if !got[1].Favorite || !got[1].InPortfolio || !got[2].Favorite || got[2].InPortfolio {
+		t.Fatalf("alice with a portfolio: 1=%+v 2=%+v", got[1], got[2])
+	}
+	// The header search names no portfolio: inPortfolio is false, favorite stays.
+	got = search("alice", 0)
+	if !got[1].Favorite || got[1].InPortfolio || !got[2].Favorite {
+		t.Fatalf("alice without a portfolio: 1=%+v 2=%+v", got[1], got[2])
+	}
+	// Another user's stars are invisible.
+	for id, i := range search("bob", 0) {
+		if i.Favorite {
+			t.Fatalf("bob sees alice's star on %d", id)
+		}
+	}
+	// Online rows resolve to stored instruments (by ISIN) and carry the same flags.
+	var isin1, isin2 string
+	if err := s.db.QueryRowContext(ctx, "SELECT isin FROM instruments WHERE id=1").Scan(&isin1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRowContext(ctx, "SELECT isin FROM instruments WHERE id=2").Scan(&isin2); err != nil {
+		t.Fatal(err)
+	}
+	match := func(user string, portfolio int64) []marketdata.Result {
+		t.Helper()
+		rows := []marketdata.Result{{ISIN: isin1}, {ISIN: isin2}, {ISIN: "US0000000000"}}
+		if err := s.MatchOnline(ctx, user, portfolio, rows); err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	rows := match("alice", p)
+	if rows[0].ExistingInstrumentID != 1 || !rows[0].InPortfolio || !rows[0].Favorite || rows[1].ExistingInstrumentID != 2 || rows[1].InPortfolio || !rows[1].Favorite || rows[2].ExistingInstrumentID != 0 || rows[2].Favorite {
+		t.Fatalf("alice %+v", rows)
+	}
+	rows = match("alice", 0)
+	if rows[0].InPortfolio || !rows[0].Favorite {
+		t.Fatalf("alice without a portfolio %+v", rows)
+	}
+	for _, r := range match("bob", 0) {
+		if r.Favorite || r.InPortfolio {
+			t.Fatalf("bob %+v", r)
+		}
+	}
+	if err := s.MatchOnline(ctx, "bob", p, []marketdata.Result{{ISIN: isin1}}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("another user's portfolio: %v", err)
+	}
+}
+
+func TestTickerBaseOpensAnyInstrumentButBuysStayUserScoped(t *testing.T) {
+	s := featureStore(t)
+	ctx := context.Background()
+	p := favoritePortfolio(t, s, "alice", "A", 1)
+	if _, err := s.CreateTransaction(ctx, "alice", p, TransactionInput{Date: "2026-11-02", Lines: []TransactionLine{{InstrumentID: 1, Amount: "100", Price: "100", Quantity: "1"}}}); err != nil {
+		t.Fatal(err)
+	}
+	held, err := s.TickerBase(ctx, "alice", 1)
+	if err != nil || len(held.Buys) != 1 || held.Buys[0].PortfolioID != p {
+		t.Fatalf("held %+v %v", held.Buys, err)
+	}
+	// Bob holds nothing, yet the title opens for him, with no buys of alice.
+	other, err := s.TickerBase(ctx, "bob", 1)
+	if err != nil || other.Buys == nil || len(other.Buys) != 0 || other.Instrument.Name != held.Instrument.Name || other.Favorite {
+		t.Fatalf("not held %+v %v", other, err)
+	}
+	// A title nobody holds opens too, and shows the caller's own star.
+	star(t, s, "bob", 3)
+	free, err := s.TickerBase(ctx, "bob", 3)
+	if err != nil || len(free.Buys) != 0 || !free.Favorite || free.Instrument.ID != 3 {
+		t.Fatalf("unheld %+v %v", free, err)
+	}
+	if _, err = s.TickerBase(ctx, "bob", 999999); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown instrument: %v", err)
 	}
 }

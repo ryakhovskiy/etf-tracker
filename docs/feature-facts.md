@@ -97,11 +97,24 @@ Item removal is API-only and rejects items with transactions (`ITEM_HAS_TRANSACT
 
 ### Instrument search and selection
 
-- Local search: trimmed query ≥4 characters, 300ms debounce, cancellation and stale
-  response protection; ≤10 results. Case-insensitive contains match on ticker,
+- Local search: trimmed query ≥3 characters (`config.SearchMinQueryLength`, one
+  constant for both search endpoints; counted in runes; `400 INVALID_QUERY` below
+  it), 300ms debounce, cancellation and stale response protection; ≤10 results.
+  The same search logic serves Manage items and the header search.
+  `portfolioId` is optional on both endpoints: without it `inPortfolio` is
+  `false` for every row; with a portfolio that is not the caller's it is `404`.
+  Local rows carry `favorite` (the caller's own star). Case-insensitive contains match on ticker,
   ISIN, WKN, name and FIGI; exact identifiers rank before prefixes, then contains,
   then name. SQL wildcards are escaped.
-- Online search requires Search/Enter. Default chain: **Yahoo → Eulerpool →
+- Online search starts on its own after a pause (below) and on Search/Enter at once.
+  The client reads `GET /api/config/search` → `{minQueryLength: 3, onlineDelayMs}`
+  (session required); `onlineDelayMs` is the pause with no new typing before the
+  online call fires (`SEARCH_ONLINE_DELAY_MS`, default 1000, 0–10000; read at
+  backend startup, so a change needs a restart but no image rebuild). Typing during
+  the pause cancels the pending call and a stale response is discarded. Online
+  rows carry `existingInstrumentId` (the stored instrument they match, omitted when
+  none), `inPortfolio` and `favorite`; a row is echoed back unchanged to
+  `POST /api/instruments`. **Alpha Vantage is never automatic.** Default chain: **Yahoo → Eulerpool →
   OpenFIGI**; WKN queries go straight to OpenFIGI. AV keyword search is offered
   only as an explicit cost-labeled fallback. Selecting an online hit persists it,
   reuses matching instruments and fills empty fields without overwriting values.
@@ -222,10 +235,11 @@ ordered; tiles on the portfolio list page follow `position`.
   `(user_id, instrument_id)` (migration `00018_favorites.sql`). `position` is
   contiguous from 0 per user: appending uses the count, and every removal and
   reorder renumbers inside the same `BEGIN IMMEDIATE` transaction.
-- Only an instrument in one of the caller's portfolios can be starred, otherwise
-  `404 NOT_FOUND`. Removing an item from the caller's last portfolio holding it,
-  or deleting such a portfolio, deletes the favorite and compacts the positions
-  in the same transaction as that removal.
+- Favorites are independent of portfolios: **any existing instrument** can be
+  starred, held or not (an unknown id is `404 NOT_FOUND`). Removing an item from a
+  portfolio or deleting a portfolio never un-stars a title; only the user's own
+  `DELETE` does (account deletion still cascades). Titles are starred from the
+  header search and from Manage items.
 - `GET /api/favorites` → `{favorites:[{instrumentId, name, ticker, position,
   priceEur, change:{amount, percent}|null, asOf, reasons[]}]}` in order. It reads
   stored quotes only (no provider call). `priceEur` is the latest stored quote in
@@ -240,7 +254,14 @@ ordered; tiles on the portfolio list page follow `position`.
   summary, a tile has no partial marker, so no approximate figure is shown).
   `reasons` is always an array.
 - `PUT /api/favorites/{i}` stars and appends (idempotent, keeps the place when
-  already starred) → `200 {instrumentId, position}`. `DELETE /api/favorites/{i}`
+  already starred) → `200 {instrumentId, position, favorite:{…}}` where `favorite`
+  is the title's tile as `GET /api/favorites` lists it. When the title has **no
+  stored quote at all**, the star first fetches one real-time Yahoo quote for it
+  (the user's real-time price path and `SaveQuote`; mock mode serves the
+  fixtures), waiting at most 8 s. This is best effort: on any failure or timeout
+  the star still stands, the answer is still `200`, and the tile has
+  `reasons:["NO_QUOTE"]`. A title that already has a quote costs no provider call.
+  `DELETE /api/favorites/{i}`
   → `204`, compacts; `404` when the caller has not starred it.
 - `PUT /api/favorites/order` with `{instrumentIds:[…]}` must list exactly the
   caller's current favorites, each once, else `409 FAVORITES_STALE` and nothing
@@ -248,20 +269,22 @@ ordered; tiles on the portfolio list page follow `position`.
   malformed body is `400 INVALID_BODY`.
 - `GET /api/portfolios/{p}/items` adds `favorite: boolean` per item (the caller's
   own star).
-- Another user's data is never visible: a title the caller does not hold or has
-  not starred is `404`, never `403`.
+- Another user's data is never visible: stars are per user, and a title the caller
+  has not starred is `404` on `DELETE`, never `403`.
 
 ### Ticker detail view
 
-Tapping a favorite tile opens `/instruments/{i}`: the title's price chart in EUR with
+Tapping a favorite tile, or a result row of the header search, opens `/instruments/{i}`: the title's price chart in EUR with
 a marker for each of the user's buys, drawn at the **buy price** (green when it is at
 or below that day's close, red when above). The chart reuses the portfolio chart's
 look, period select (shared storage key `holdings:chart-period`) and pan/zoom
 controls. Backend contract:
 
-- `GET /api/instruments/{i}/chart` answers only for an instrument in one of the
-  caller's portfolios; any other (another user's, unknown, malformed) is
-  `404 NOT_FOUND`. No migration.
+- `GET /api/instruments/{i}/chart` answers for **any existing instrument**, held
+  or not (instruments, quotes and price history are shared). Only the buys and
+  `favorite` are the caller's own: a title the caller does not hold has
+  `buys: []`. An unknown or malformed id is `404 NOT_FOUND` "Instrument not found."
+  and a title with no price data is `404 NO_PRICE_HISTORY`. No migration.
 - Response `{instrument:{id,name,isin,ticker}, favorite, latest:{priceEur, change:{amount,
   percent}|null, asOf, reasons[]}, points:[{day,closeEur}], buys:[{day,units,
   priceEur,portfolioId,portfolioName}], from, to, warning?}`.
@@ -662,6 +685,7 @@ date and fetches a daily close on or before it. Default primary is **YAHOO**;
 | `AV_MAX_PER_MINUTE`, `AV_MAX_PER_DAY`, `AV_MAX_PER_USER_PER_DAY`, `AV_LIMIT_BACKOFF` | `5`, `25`, `10`, `1h` |
 | `EULERPOOL_SOFT_DAILY_LIMIT`, `EULERPOOL_QUOTE_TTL`, `EULERPOOL_PROFILE_TTL` | `500`, `15m`, `720h` |
 | `YAHOO_SOFT_DAILY_LIMIT`, `YAHOO_MAX_CONCURRENCY`, `YAHOO_MIN_INTERVAL`, `YAHOO_COOLDOWN` | `1000`, `10`, `0s`, `15m`; concurrency ≥ 1; the interval is the minimum gap between request *starts*, and `1` with `300ms` restores one request at a time |
+| `SEARCH_ONLINE_DELAY_MS` | `1000`; integer 0–10000 (ms); served to the frontend at runtime by `GET /api/config/search` |
 | `FRANKFURTER_BASE_URL`, `FX_PROVIDER` | `https://api.frankfurter.dev/v2`, `ECB` |
 | Live credentials | Current startup requires both `ALPHAVANTAGE_API_KEY` and `EULERPOOL_API_KEY`, even with Yahoo primary; `OPENFIGI_API_KEY` is optional. Keys remain server-side. |
 
@@ -673,6 +697,7 @@ duplicate lines or stale preview where applicable.
 
 | Area | Routes |
 |---|---|
+| Config | `GET /api/config/search` → `{minQueryLength, onlineDelayMs}` |
 | Favorites | `GET /api/favorites`; `PUT/DELETE /api/favorites/{i}`; `PUT /api/favorites/order`; `GET /api/instruments/{i}/chart` (ticker detail view) |
 | Portfolios/items | `GET/POST /api/portfolios`; `GET /api/portfolios/summaries`; `GET/PATCH/DELETE /api/portfolios/{p}`; `GET/POST .../{p}/items`; `DELETE .../{p}/items/{i}`; `PUT /api/users/me/instruments/{i}/pay-delay` |
 | Instruments | `GET /api/instruments/search`; `GET .../search/online` (`provider=av` explicit fallback); `POST /api/instruments` |

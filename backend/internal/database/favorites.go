@@ -11,7 +11,7 @@ import (
 
 // ErrFavoritesStale means a reorder named a different set of favorites than the
 // user has now (starred or unstarred elsewhere in the meantime).
-var ErrFavoritesStale = errors.New("The favorites changed. Reload and try again.")
+var ErrFavoritesStale = errors.New("The favorites changed. Reload and try again.") //nolint:staticcheck // user-facing message, shown verbatim by the API
 
 // FavoriteChange is the EUR change of a title against its previous close.
 type FavoriteChange struct {
@@ -84,7 +84,7 @@ func (s *Store) Favorites(ctx context.Context, user string) ([]Favorite, error) 
 	for rows.Next() {
 		var f Favorite
 		if err = rows.Scan(&f.InstrumentID, &f.Name, &f.Ticker, &f.Position); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
 		out = append(out, f)
@@ -106,17 +106,18 @@ func (s *Store) Favorites(ctx context.Context, user string) ([]Favorite, error) 
 	return out, nil
 }
 
-// StarFavorite stars an instrument held in one of the user's portfolios and
-// appends it at the end. Idempotent: an already starred title keeps its place.
-// Any other instrument is ErrNotFound. It returns the title's position.
+// StarFavorite stars any existing instrument for the user, whether or not one of
+// their portfolios holds it, and appends it at the end. Idempotent: an already
+// starred title keeps its place. An unknown instrument is ErrNotFound. It returns
+// the title's position.
 func (s *Store) StarFavorite(ctx context.Context, user string, instrumentID int64) (int, error) {
 	position := 0
 	err := s.write(ctx, func(c *sql.Conn) error {
-		var member bool
-		if err := c.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM portfolio_items pi JOIN portfolios p ON p.id=pi.portfolio_id WHERE p.user_id=? AND pi.instrument_id=?)`, user, instrumentID).Scan(&member); err != nil {
+		var exists bool
+		if err := c.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM instruments WHERE id=?)`, instrumentID).Scan(&exists); err != nil {
 			return err
 		}
-		if !member {
+		if !exists {
 			return ErrNotFound
 		}
 		err := c.QueryRowContext(ctx, "SELECT position FROM favorites WHERE user_id=? AND instrument_id=?", user, instrumentID).Scan(&position)
@@ -133,6 +134,33 @@ func (s *Store) StarFavorite(ctx context.Context, user string, instrumentID int6
 		return err
 	})
 	return position, err
+}
+
+// Favorite returns one starred title of the user with its figures from the latest
+// stored quote (no provider call). A title the user has not starred is ErrNotFound.
+func (s *Store) Favorite(ctx context.Context, user string, instrumentID int64) (Favorite, error) {
+	f := Favorite{InstrumentID: instrumentID}
+	err := s.db.QueryRowContext(ctx, `SELECT i.name,i.ticker,f.position FROM favorites f JOIN instruments i ON i.id=f.instrument_id
+		WHERE f.user_id=? AND f.instrument_id=?`, user, instrumentID).Scan(&f.Name, &f.Ticker, &f.Position)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Favorite{}, ErrNotFound
+	}
+	if err != nil {
+		return Favorite{}, err
+	}
+	quotes, err := s.latestQuotes(ctx, []int64{instrumentID})
+	if err != nil {
+		return Favorite{}, err
+	}
+	favoriteFigures(&f, quotes[instrumentID])
+	return f, nil
+}
+
+// HasQuote reports whether any quote is stored for the instrument.
+func (s *Store) HasQuote(ctx context.Context, instrumentID int64) (bool, error) {
+	var has bool
+	err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM price_quotes WHERE instrument_id=?)", instrumentID).Scan(&has)
+	return has, err
 }
 
 // UnstarFavorite removes a favorite and compacts the positions. A title the user
@@ -189,7 +217,7 @@ func favoriteIDs(ctx context.Context, c *sql.Conn, user string) ([]int64, error)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	ids := []int64{}
 	for rows.Next() {
 		var id int64
@@ -213,19 +241,4 @@ func compactFavorites(ctx context.Context, c *sql.Conn, user string) error {
 		}
 	}
 	return nil
-}
-
-// pruneFavorites drops the user's favorites that no portfolio of theirs holds any
-// more and compacts the positions. Callers run it inside the write transaction
-// that removed the item or the portfolio.
-func pruneFavorites(ctx context.Context, c *sql.Conn, user string) error {
-	res, err := c.ExecContext(ctx, `DELETE FROM favorites WHERE user_id=? AND instrument_id NOT IN
-		(SELECT pi.instrument_id FROM portfolio_items pi JOIN portfolios p ON p.id=pi.portfolio_id WHERE p.user_id=?)`, user, user)
-	if err != nil {
-		return err
-	}
-	if n, err := res.RowsAffected(); err != nil || n == 0 {
-		return err
-	}
-	return compactFavorites(ctx, c, user)
 }

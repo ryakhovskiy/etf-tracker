@@ -1,5 +1,5 @@
 // Every build is a new service worker: the id is embedded in the served /sw.js (app/sw.js/route.ts).
-const buildId = process.env.BUILD_ID ?? Date.now().toString(36);
+const buildId = process.env.BUILD_ID || Date.now().toString(36);
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {

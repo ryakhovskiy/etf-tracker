@@ -28,7 +28,7 @@ func main() {
 		logger.Error("open database", "error", err)
 		os.Exit(1)
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 	logger.Info("market data configured", "mode", cfg.MarketdataMode, "exchanges", cfg.OpenFIGIExchCodes)
 
 	authHandler := auth.NewHandler(cfg, store, logger)

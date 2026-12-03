@@ -1,0 +1,42 @@
+/* Header search: an inline field on desktop, a search button that opens a full-width field on phones. */
+.header-search { position: relative; flex: 1 1 0; min-width: 0; max-width: 440px; margin: 0 auto; }
+.header-search-toggle, .header-search-close { display: none; }
+.header-search-field { display: flex; align-items: center; gap: 8px; }
+.header-search .search-field { height: 44px; }
+.header-search-busy { flex: none; display: grid; place-items: center; width: 32px; margin-right: 8px; color: var(--text-muted); }
+
+/* Results: an overlay under the field, wide enough for name, ticker, ISIN, exchange and the star. */
+.header-search-dropdown {
+  top: calc(100% + 10px); left: 0; right: auto; bottom: auto;
+  width: max(100%, 420px); min-width: 0; max-width: calc(100vw - 32px); max-height: min(520px, 70dvh);
+  border-radius: var(--radius); animation: pop-in 0.15s var(--ease);
+}
+.header-search-dropdown .option-cell { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
+.header-search-dropdown .option-side { gap: 4px; }
+/* The second line (ticker · ISIN · exchange · WKN) wraps instead of clipping, so the exchange is always readable. */
+.header-search-dropdown .option-meta { min-width: 0; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+.option-star { display: inline-flex; }
+.option-star .star-toggle { flex: none; }
+.header-search-error { margin: 4px 0 8px; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--negative-soft); font-size: 13px; }
+
+@media (max-width: 640px) {
+  /* Static, so the field and the results anchor to the (sticky) header and span the whole screen width. */
+  .header-search { position: static; flex: none; max-width: none; margin: 0 0 0 auto; }
+  .header-search-toggle { display: inline-flex; align-items: center; justify-content: center; }
+  .header-search-field { display: none; }
+  .header-search.is-expanded .header-search-toggle { display: none; }
+  .header-search.is-expanded .header-search-field {
+    display: flex; position: absolute; inset: 0; z-index: 2;
+    padding: env(safe-area-inset-top, 0px) max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
+    background: var(--bg);
+  }
+  .header-search.is-expanded .header-search-close { display: inline-flex; align-items: center; flex: none; }
+  .header-search-dropdown {
+    position: absolute; top: 100%; left: 0; right: 0; bottom: auto;
+    width: auto; max-width: none;
+    max-height: min(520px, calc(100dvh - var(--header-height) - var(--tabbar-height) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
+    border-radius: 0 0 var(--radius-lg) var(--radius-lg); animation: pop-in 0.15s var(--ease);
+  }
+  .header-search-dropdown .option { padding: 8px; gap: 8px; }
+  .header-search-dropdown .option-cell { gap: 8px; }
+}

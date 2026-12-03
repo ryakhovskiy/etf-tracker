@@ -4,6 +4,7 @@ import { JSDOM } from 'jsdom';
 import React from 'react';
 import { portfolioSummary, summaryPortfolios } from './fixtures/portfolio-summary.mjs';
 import { priceJob } from './fixtures/price-job.mjs';
+import { favoritesAPI } from './fixtures/favorites.mjs';
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
 for (const key of ['window', 'document', 'HTMLElement', 'Node', 'MutationObserver', 'HTMLDialogElement']) globalThis[key] = dom.window[key];
@@ -22,7 +23,7 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), { status
 const deferred = () => Promise.withResolvers();
 const text = node => node.textContent.replaceAll('\u00a0', ' ');
 const doneJob = { status: 'DONE', kind: 'USER_REALTIME', items: [{ instrumentId: 1, status: 'OK' }, { instrumentId: 2, status: 'OK' }] };
-function apiFixture(t, { summary = portfolioSummary(), refresh = { started: false, reason: 'FRESH' }, job = doneJob } = {}) {
+function apiFixture(t, { summary = portfolioSummary(), refresh = { started: false, reason: 'FRESH' }, job = doneJob, portfolios = summaryPortfolios, favorites = { favorites: [] } } = {}) {
   const calls = [];
   const progress = priceJob(typeof job === 'function'
     ? { ...doneJob, status: 'RUNNING', items: doneJob.items.map(item => ({ ...item, status: 'PENDING' })) }
@@ -35,8 +36,8 @@ function apiFixture(t, { summary = portfolioSummary(), refresh = { started: fals
     const method = init.method ?? 'GET';
     calls.push({ path, method, body: init.body ? JSON.parse(init.body) : null });
     let value;
-    if (path === '/api/portfolios' && method === 'GET') value = { portfolios: summaryPortfolios, limit: 10 };
-    else if (path === '/api/favorites') value = { favorites: [] };
+    if (path === '/api/portfolios' && method === 'GET') value = { portfolios, limit: 10 };
+    else if (path === '/api/favorites') value = typeof favorites === 'function' ? favorites() : favorites;
     else if (path === '/api/portfolios/summaries') value = typeof summary === 'function' ? await summary() : summary;
     else if (path === '/api/price-refresh-jobs') value = typeof refresh === 'function' ? await refresh() : refresh;
     else if (path.startsWith('/api/price-fetch-jobs/')) value = await progress.read(parsed.searchParams.get('since'), { signal: init.signal });
@@ -114,6 +115,33 @@ test('manual refresh uses force and no provider override', async t => {
   fireEvent.click(screen.getByRole('button', { name: 'Refresh prices (3 Yahoo requests)' }));
   await waitFor(() => assert.equal(posts(calls).length, 1));
   assert.deepEqual(posts(calls)[0].body, { force: true });
+});
+
+test('favorites with zero portfolios retain refresh controls and reload prices when the job finishes', async t => {
+  const gate = deferred();
+  const favorites = favoritesAPI([4]);
+  const summary = portfolioSummary();
+  summary.summaries = [];
+  summary.total = { ...summary.total, portfolioCount: 0, positionCount: 0 };
+  summary.refresh = { ...summary.refresh, autoFetch: false, estimate: { requests: 1 } };
+  const calls = apiFixture(t, { portfolios: [], favorites: () => favorites.response(), summary,
+    refresh: { started: true, reused: false, jobId: 'summary-job', requests: 1 }, job: () => gate.promise });
+  mount();
+  const refresh = await screen.findByRole('button', { name: 'Refresh prices (1 Yahoo request)', exact: true });
+  assert.equal(refresh.disabled, false);
+  assert.equal(screen.queryAllByTestId('portfolio-card').length, 0);
+  assert.equal(text(screen.getByTestId('favorite-price')), '100,00 €');
+  fireEvent.click(refresh);
+  await waitForSummaryPoll(calls);
+  assert.deepEqual(posts(calls), [{ path: '/api/price-refresh-jobs', method: 'POST', body: { force: true } }]);
+  assert.equal(screen.getByRole('button', { name: 'Updating…' }).disabled, true);
+  await act(async () => {
+    favorites.update(4, { priceEur: '105.0000' });
+    gate.resolve({ ...doneJob, items: [{ instrumentId: 4, status: 'OK' }] });
+  });
+  await waitFor(() => assert.equal(text(screen.getByTestId('favorite-price')), '105,00 €'));
+  assert.ok(calls.filter(call => call.path === '/api/portfolios/summaries').length >= 2);
+  assert.equal(screen.getByRole('button', { name: 'Refresh prices (1 Yahoo request)', exact: true }).disabled, false);
 });
 
 test('cooldown preserves stored figures quietly and disables refreshing', async t => {

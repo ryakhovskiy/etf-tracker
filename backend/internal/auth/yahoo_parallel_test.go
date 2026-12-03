@@ -339,7 +339,7 @@ func closeDuring(t *testing.T, historical bool, held func(rawURL string) bool, i
 	// New work is refused after Close instead of starting on a closed store.
 	job := &priceJob{Status: "QUEUED", Items: []priceItem{{InstrumentID: 1, Status: "PENDING"}}}
 	ran := false
-	h.startYahooJob(job, func() { ran = true })
+	h.startJobRunner(job, func() { ran = true })
 	if ran || job.Status != "DONE" || job.Items[0].Status != "ERROR" {
 		t.Fatalf("a job was started after Close: ran=%v %+v", ran, job)
 	}
@@ -441,15 +441,15 @@ func TestFXMemoLoadsOncePerCurrency(t *testing.T) {
 	failing := func() (*marketdata.FXRate, error) { loads.Add(1); return nil, errors.New("down") }
 	before := loads.Load()
 	keep := &fxMemo{keepErr: true}
-	keep.get(context.Background(), "GBP", failing)
-	keep.get(context.Background(), "GBP", failing)
+	_, _ = keep.get(context.Background(), "GBP", failing)
+	_, _ = keep.get(context.Background(), "GBP", failing)
 	if loads.Load() != before+1 {
 		t.Fatal("kept failure was loaded again")
 	}
 	// ...and retried otherwise (past dates: a failed load may succeed later).
 	retry := &fxMemo{}
-	retry.get(context.Background(), "GBP", failing)
-	retry.get(context.Background(), "GBP", failing)
+	_, _ = retry.get(context.Background(), "GBP", failing)
+	_, _ = retry.get(context.Background(), "GBP", failing)
 	if loads.Load() != before+3 {
 		t.Fatal("failed load was not retried")
 	}
@@ -458,7 +458,9 @@ func TestFXMemoLoadsOncePerCurrency(t *testing.T) {
 	slow := &fxMemo{}
 	hold := make(chan struct{})
 	leading := make(chan struct{})
-	go slow.get(context.Background(), "CHF", func() (*marketdata.FXRate, error) { close(leading); <-hold; return nil, nil })
+	go func() {
+		_, _ = slow.get(context.Background(), "CHF", func() (*marketdata.FXRate, error) { close(leading); <-hold; return nil, nil })
+	}()
 	<-leading // the leader is loading; the call below can only wait for it
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()

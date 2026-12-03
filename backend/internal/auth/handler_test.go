@@ -30,7 +30,7 @@ func auditHandler(t *testing.T, path string) (*Handler, http.Handler) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { store.Close() })
+	t.Cleanup(func() { _ = store.Close() })
 	cfg := config.Config{FrontendURL: "https://app.example.com", GoogleClientID: "client", GoogleClientSecret: "secret", GoogleRedirectURL: "https://api.example.com/auth/google/callback", JWTSecret: []byte("audit-secret-with-at-least-32-bytes"), SecureSessionCookie: true, MarketdataPrimary: marketdata.ProviderAlphaVantage}
 	h := NewHandler(cfg, store, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	t.Cleanup(h.Close)
@@ -249,7 +249,9 @@ func TestAuditLogoutStorageFailure(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.db")
 	h, handler := auditHandler(t, path)
 	cookies := auditLogin(t, h, handler)
-	h.store.Close()
+	if err := h.store.Close(); err != nil {
+		t.Error(err)
+	}
 	w := auditRequest(handler, "POST", "/auth/logout", "https://app.example.com", cookies...)
 	if w.Code != 503 || len(w.Result().Cookies()) != 0 {
 		t.Fatalf("failed logout must permit retry: %d %v", w.Code, w.Result().Cookies())
@@ -267,7 +269,7 @@ func TestAuditLogoutStorageFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 	h.store = store
 	h.tokens.store = store
 	if retry := auditRequest(handler, "POST", "/auth/logout", "https://app.example.com", cookies...); retry.Code != 204 {

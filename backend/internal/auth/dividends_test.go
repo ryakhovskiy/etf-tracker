@@ -75,7 +75,9 @@ func dividendSetup(t *testing.T) (*Handler, http.Handler, []*http.Cookie, *recor
 func buy(t *testing.T, h *Handler, path, date string, id int64, quantity string) {
 	t.Helper()
 	var portfolio int64
-	fmt.Sscanf(path, "/api/portfolios/%d", &portfolio)
+	if _, err := fmt.Sscanf(path, "/api/portfolios/%d", &portfolio); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := h.store.CreateTransaction(context.Background(), "google-user-1", portfolio, database.TransactionInput{Date: date, Lines: []database.TransactionLine{{InstrumentID: id, Amount: quantity + ".00", Price: "1.0000", Quantity: quantity + ".000000"}}}); err != nil {
 		t.Fatal(err)
 	}

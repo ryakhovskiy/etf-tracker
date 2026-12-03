@@ -28,6 +28,7 @@ function mockView(t, chart, { status = 200, errorCode = 'NOT_FOUND', pending, fa
   t.mock.method(globalThis, 'fetch', async (url, init = {}) => {
     const path = new URL(url, 'http://localhost/').pathname;
     if (path === '/auth/me') return json({ name: 'QA Investor', email: 'qa@example.invalid' });
+    if (path === '/api/config/search') return json({ minQueryLength: 3, onlineDelayMs: 1000 });
     if (path === '/api/instruments/1/chart') {
       if (pending) await pending.promise;
       return json(status === 404 ? { error: { code: errorCode, message: errorCode === 'NO_PRICE_HISTORY' ? 'There is no price history for this instrument.' : 'Instrument not found.' } } : chart, status);
@@ -133,19 +134,27 @@ test('loading waits for the chart and cached-data warning retains the price and 
   const pending = Promise.withResolvers();
   mockView(t, tickerChart({ warning: 'YAHOO_UNAVAILABLE' }), { pending });
   mountView();
-  assert.match(text(screen.getByRole('status')), /Loading chart/);
+  assert.ok(screen.getAllByRole('status').some(node => /Loading chart/.test(text(node))));
   await act(async () => pending.resolve());
   await screen.findByTestId('instrument-warning');
   assert.equal(text(screen.getByTestId('instrument-price')), '42,29 €');
   assert.equal(screen.getByRole('combobox', { name: 'Chart time period' }).disabled, false);
 });
 
-test('404 shows the portfolio-scoped empty state and a working back link', async t => {
+test('404 shows instrument not found and a working back link', async t => {
   mockView(t, tickerChart(), { status: 404 });
   mountView();
-  assert.match(text(await screen.findByTestId('instrument-not-found')), /not in your portfolios/i);
+  assert.equal(text(await screen.findByTestId('instrument-not-found')), 'Instrument not found.');
   assert.equal(screen.getByRole('link', { name: 'All portfolios' }).getAttribute('href'), '/');
   assert.ok(screen.queryByTestId('instrument-price') === null);
+});
+
+test('an unheld title renders its chart without buy markers, legend or buy hints', () => {
+  render(React.createElement(TickerChart, { chart: tickerChart({ buys: [] }) }));
+  assert.equal(screen.queryAllByTestId('buy-marker').length, 0);
+  assert.ok(screen.queryByRole('group', { name: 'Chart legend' }) === null);
+  assert.doesNotMatch(document.body.textContent, /your buys|buy at or below|buy above|older than the first stored|buy markers/i);
+  assert.match(document.body.textContent, /Price in €/);
 });
 
 test('NO_PRICE_HISTORY identifies an owned title without history instead of claiming it is outside the portfolios', async t => {

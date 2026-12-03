@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-var ErrItemHasTransactions = errors.New("This item has transactions. Delete its transactions first.")
+var ErrItemHasTransactions = errors.New("This item has transactions. Delete its transactions first.") //nolint:staticcheck // user-facing message, shown verbatim by the API
 
 type ValidationError struct {
 	Code    string            `json:"code"`
@@ -54,15 +54,15 @@ var decimalPattern = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
 // API decimals are canonical dot-separated strings. UI comma normalization happens in the client.
 func parseDecimal(raw string, scale int) (int64, error) {
 	if len(raw) > 32 || !decimalPattern.MatchString(raw) {
-		return 0, errors.New("Use a positive decimal with a dot separator.")
+		return 0, errors.New("Use a positive decimal with a dot separator.") //nolint:staticcheck // user-facing message, shown verbatim by the API
 	}
 	parts := strings.Split(raw, ".")
 	if len(parts) == 2 && len(parts[1]) > scale {
-		return 0, fmt.Errorf("Use at most %d decimal places.", scale)
+		return 0, fmt.Errorf("Use at most %d decimal places.", scale) //nolint:staticcheck // user-facing message, shown verbatim by the API
 	}
 	r, ok := new(big.Rat).SetString(raw)
 	if !ok || r.Sign() <= 0 || r.Cmp(big.NewRat(1000000, 1)) > 0 {
-		return 0, errors.New("Must be greater than 0 and at most 1,000,000.")
+		return 0, errors.New("Must be greater than 0 and at most 1,000,000.") //nolint:staticcheck // user-facing message, shown verbatim by the API
 	}
 	r.Mul(r, new(big.Rat).SetInt(new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(scale)), nil)))
 	return r.Num().Int64(), nil
@@ -216,7 +216,7 @@ func (s *Store) SavingPlan(ctx context.Context, user string, id int64) ([]Saving
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	result := []SavingPlanItem{}
 	for rows.Next() {
 		var v SavingPlanItem
@@ -240,7 +240,7 @@ func (s *Store) SavingPlan(ctx context.Context, user string, id int64) ([]Saving
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	rows.Close()
+	_ = rows.Close()
 	if err := s.applyQuoteDefaults(ctx, result); err != nil {
 		return nil, err
 	}
@@ -267,7 +267,7 @@ func (s *Store) transactionRows(ctx context.Context, user string, id int64) ([]T
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	result := []TransactionRow{}
 	for rows.Next() {
 		var v TransactionRow

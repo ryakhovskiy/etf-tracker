@@ -63,3 +63,7 @@ export function favoritesAsOf(favorites: Favorite[]): { asOf: SummaryAsOf; fetch
   const fetchedAt = quotes.map(q => q.fetchedAt).reduce((a, b) => b > a ? b : a);
   return { asOf: oldest, fetchedAt };
 }
+
+/** Fired on `window` after a star was added or removed outside the start page (the header search), so the Favorites section reloads. */
+export const FAVORITES_CHANGED = "favorites:changed";
+export const announceFavoritesChanged = () => window.dispatchEvent(new window.Event(FAVORITES_CHANGED));

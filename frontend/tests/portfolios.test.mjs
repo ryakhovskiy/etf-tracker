@@ -18,12 +18,14 @@ const apple = { id: 1, ticker: 'AAPL', name: 'Apple Inc.', type: 'STOCK', isin: 
 const other = { ...apple, id: 2, ticker: 'MSFT', name: 'Microsoft Corp.', isin: 'US5949181045', wkn: '870747' };
 const initial = { id: 1, name: 'Growth', instrumentIds: [], itemLimit: 30 };
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
-const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const search = value => fireEvent.change(screen.getByRole('combobox'), { target: { value } });
+const mockFetch = (t, handler) => t.mock.method(globalThis, 'fetch', (url, init) => url.endsWith('/api/config/search')
+  ? Promise.resolve(json({ minQueryLength: 3, onlineDelayMs: 10000 }))
+  : url.endsWith('/api/favorites') ? Promise.resolve(json({ favorites: [] })) : handler(url, init));
 const mountList = () => render(React.createElement(AppRouterContext.Provider, { value: { push() {} } }, React.createElement(Portfolios)));
 
 test('empty portfolio list exposes only the create action and reports server errors inline', async t => {
-  t.mock.method(globalThis, 'fetch', async (url, init) => init.method === 'POST'
+  mockFetch(t, async (url, init) => init.method === 'POST'
     ? json({ error: { code: 'PORTFOLIO_LIMIT_REACHED', message: 'Portfolio limit reached.' } }, 409)
     : json({ portfolios: [], limit: 10 }));
   mountList();
@@ -36,7 +38,7 @@ test('empty portfolio list exposes only the create action and reports server err
 });
 
 test('create action is disabled at the portfolio limit', async t => {
-  t.mock.method(globalThis, 'fetch', async () => json({ portfolios: [{ id: 1, name: 'Growth', itemCount: 0 }], limit: 1 }));
+  mockFetch(t, async () => json({ portfolios: [{ id: 1, name: 'Growth', itemCount: 0 }], limit: 1 }));
   mountList();
   assert.equal((await screen.findByRole('button', { name: 'Create portfolio' })).disabled, true);
   assert.match(screen.getByText(/Portfolio limit reached/).textContent, /Delete a portfolio/);
@@ -44,18 +46,19 @@ test('create action is disabled at the portfolio limit', async t => {
 
 test('search debounces, widens on deletion, and ignores aborted stale results below the minimum', async t => {
   const requests = [];
-  t.mock.method(globalThis, 'fetch', (url, init) => new Promise(resolve => { requests.push({ url, signal: init.signal, resolve }); }));
-  render(React.createElement(InstrumentPicker, { initial }));
-  search('app');
-  await act(() => delay(330)); assert.equal(requests.length, 0);
-  search('apple'); await act(() => delay(330)); assert.equal(requests.length, 1);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  mockFetch(t, (url, init) => new Promise(resolve => { requests.push({ url, signal: init.signal, resolve }); }));
+  await act(async () => { render(React.createElement(InstrumentPicker, { initial })); });
+  search('ap');
+  await act(async () => t.mock.timers.tick(330)); assert.equal(requests.length, 0);
+  search('apple'); await act(async () => t.mock.timers.tick(330)); assert.equal(requests.length, 1);
   search('appl'); assert.equal(requests[0].signal.aborted, true);
-  await act(() => delay(330)); assert.equal(requests.length, 2);
+  await act(async () => t.mock.timers.tick(330)); assert.equal(requests.length, 2);
   await act(async () => requests[1].resolve(json([apple])));
   assert.equal(screen.getAllByRole('option').length, 1);
   await act(async () => requests[0].resolve(json([other])));
   assert.ok(screen.queryByText('Microsoft Corp.') === null);
-  search('app'); assert.equal(requests[1].signal.aborted, true);
+  search('ap'); assert.equal(requests[1].signal.aborted, true);
   assert.ok(screen.queryByRole('listbox') === null);
   assert.equal(requests.length, 2);
   assert.match(requests[1].url, /q=appl&/);
@@ -63,7 +66,7 @@ test('search debounces, widens on deletion, and ignores aborted stale results be
 
 test('disabled rows cannot be picked; successful add clears selection and marks membership', async t => {
   let added = false;
-  t.mock.method(globalThis, 'fetch', async (url, init) => {
+  mockFetch(t, async (url, init) => {
     if (url.includes('/search')) return json([apple, { ...other, inPortfolio: true }]);
     if (init.method === 'POST') { added = true; assert.deepEqual(JSON.parse(init.body).instrumentIds, [1]); return json({ added: [1], skipped: [] }); }
     return json({ ...initial, instrumentIds: [1, 2] });
@@ -86,7 +89,7 @@ test('disabled rows cannot be picked; successful add clears selection and marks 
 });
 
 test('overflow disables Add and failed adds preserve selection', async t => {
-  t.mock.method(globalThis, 'fetch', async url => url.includes('/search') ? json([apple, other]) : json({ error: { code: 'ITEM_LIMIT_REACHED', message: 'Item limit reached.' } }, 409));
+  mockFetch(t, async url => url.includes('/search') ? json([apple, other]) : json({ error: { code: 'ITEM_LIMIT_REACHED', message: 'Item limit reached.' } }, 409));
   render(React.createElement(InstrumentPicker, { initial: { ...initial, itemLimit: 1 } }));
   search('apple');
   fireEvent.click(await screen.findByRole('option', { name: /AAPL/ }));
@@ -101,7 +104,7 @@ test('overflow disables Add and failed adds preserve selection', async t => {
 });
 
 test('keyboard navigation skips disabled rows and Escape and outside clicks close results', async t => {
-  t.mock.method(globalThis, 'fetch', async () => json([{ ...other, inPortfolio: true }, apple]));
+  mockFetch(t, async () => json([{ ...other, inPortfolio: true }, apple]));
   render(React.createElement(InstrumentPicker, { initial }));
   search('apple'); await screen.findByRole('option', { name: /AAPL/ });
   const input = screen.getByRole('combobox');

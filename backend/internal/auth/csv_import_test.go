@@ -40,7 +40,9 @@ func TestCSVImportAPI(t *testing.T) {
 	defaults := database.DefaultCSVSettings()
 	w := request("GET", "/api/users/me/csv-settings", nil, 200)
 	var stored database.CSVSettingsResult
-	json.Unmarshal(w.Body.Bytes(), &stored)
+	if err := json.Unmarshal(w.Body.Bytes(), &stored); err != nil {
+		t.Fatal(err)
+	}
 	if stored.Saved {
 		t.Fatal(stored)
 	}
@@ -56,10 +58,16 @@ func TestCSVImportAPI(t *testing.T) {
 		var body bytes.Buffer
 		writer := multipart.NewWriter(&body)
 		f, _ := writer.CreateFormFile("file", "reference.csv")
-		f.Write([]byte(content))
+		if _, err := f.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
 		config, _ := json.Marshal(defaults)
-		writer.WriteField("settings", string(config))
-		writer.Close()
+		if err := writer.WriteField("settings", string(config)); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
 		r := httptest.NewRequest("POST", path+"/parse", &body)
 		r.Header.Set("Content-Type", writer.FormDataContentType())
 		for _, c := range cookies {
@@ -78,7 +86,9 @@ func TestCSVImportAPI(t *testing.T) {
 		t.Fatal(e)
 	}
 	w = request("POST", path+"/validate", map[string]any{"rows": preview.Rows}, 200)
-	json.Unmarshal(w.Body.Bytes(), &preview)
+	if err := json.Unmarshal(w.Body.Bytes(), &preview); err != nil {
+		t.Fatal(err)
+	}
 	input := database.ImportInput{Rows: preview.Rows, Settings: defaults, Revision: preview.Revision}
 	request("POST", path, input, 201)
 	w = request("POST", path, input, 409)
@@ -86,7 +96,9 @@ func TestCSVImportAPI(t *testing.T) {
 		t.Fatal(w.Body.String())
 	}
 	upload(strings.Repeat("a", database.CSVMaxBytes+1), 413)
-	h.store.UpsertGoogleUser(ctx, "other", "other@example.com", "", "")
+	if _, err := h.store.UpsertGoogleUser(ctx, "other", "other@example.com", "", ""); err != nil {
+		t.Fatal(err)
+	}
 	foreign, e := h.store.SavePortfolio(ctx, "other", 0, "Private")
 	if e != nil {
 		t.Fatal(e)

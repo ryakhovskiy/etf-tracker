@@ -84,19 +84,19 @@ func (t loggingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		return t.base.RoundTrip(r)
 	}
 	target := ScrubURL(r.URL)
-	t.log.Info("calling url: "+target, "method", r.Method)
+	t.log.Info("calling url: "+target, "method", r.Method) // #nosec G706 -- target comes from ScrubURL (net/url serialization, control characters are percent-encoded) and slog quotes values
 	started := time.Now()
 	res, err := t.base.RoundTrip(r)
 	elapsed := time.Since(started).Round(time.Millisecond).String()
 	if err != nil {
-		t.log.Error("call failed: "+target, "method", r.Method, "elapsed", elapsed, "error", cleanErr(err))
+		t.log.Error("call failed: "+target, "method", r.Method, "elapsed", elapsed, "error", cleanErr(err)) // #nosec G706 -- target comes from ScrubURL (net/url serialization, control characters are percent-encoded) and slog quotes values
 		return res, err
 	}
 	level := slog.LevelInfo
 	if res.StatusCode >= 400 {
 		level = slog.LevelWarn
 	}
-	t.log.Log(r.Context(), level, "response from url: "+target, "method", r.Method, "status", res.StatusCode,
+	t.log.Log(r.Context(), level, "response from url: "+target, "method", r.Method, "status", res.StatusCode, // #nosec G706 -- see ScrubURL: control characters are percent-encoded
 		"elapsed", elapsed, "contentType", res.Header.Get("Content-Type"), "contentLength", res.ContentLength)
 	return res, nil
 }

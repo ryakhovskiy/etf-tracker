@@ -15,7 +15,7 @@ func TestAuditRefreshConcurrencyExpiryRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 	ctx := context.Background()
 	user, err := store.UpsertGoogleUser(ctx, "user", "user@example.com", "User", "")
 	if err != nil {
@@ -66,7 +66,7 @@ func TestAuditDatabaseSidecarPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 	for _, suffix := range []string{"", "-wal", "-shm"} {
 		info, err := os.Stat(path + suffix)
 		if err != nil {

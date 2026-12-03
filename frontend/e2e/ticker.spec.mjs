@@ -48,9 +48,16 @@ test('Enter opens a favorite after keyboard reordering with Space remains availa
     await page.goto('/');
     const tiles = page.getByTestId('favorite-tile');
     await expect(tiles).toHaveCount(2);
+    // Keyboard dragging measures painted card positions. Finish font layout
+    // and the initial scroll before lifting a card with Space.
+    await page.evaluate(() => document.fonts.ready);
+    await tiles.first().evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await expect(tiles.first()).toBeInViewport();
+    await expect(tiles.last()).toBeInViewport();
     await tiles.first().focus();
     await page.keyboard.press('Space');
     await expect(page.getByText(/Picked up favorite .*Position 1 of 2/)).toBeAttached();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await page.keyboard.press('ArrowRight');
     await expect(page.getByText(/Moved .*position 2 of 2/)).toBeAttached();
     await page.keyboard.press('Space');
@@ -166,11 +173,11 @@ test('loading resolves to cached chart points with a quiet Yahoo warning', async
   } finally { fixture.dispose(); }
 });
 
-test('a title outside the user portfolios shows a 404 state with a back link', async ({ page }) => {
+test('an unknown title shows a 404 state with a back link', async ({ page }) => {
   const fixture = await mockTicker(page, { status: 404 });
   try {
     await page.goto('/instruments/1');
-    await expect(page.getByTestId('instrument-not-found')).toHaveText(/not in your portfolios/i);
+    await expect(page.getByTestId('instrument-not-found')).toHaveText('Instrument not found.');
     await expect(page.getByTestId('instrument-price')).toHaveCount(0);
     await expect(markers(page)).toHaveCount(0);
     await assertNoOverflow(page, 'ticker 404');

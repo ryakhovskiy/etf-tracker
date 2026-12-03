@@ -132,9 +132,9 @@ func (h *Handler) expectedCurrencies(ctx context.Context, rows []database.Saving
 	return out
 }
 
-// startYahooJob runs a Yahoo price runner as tracked background work. When the
+// startJobRunner runs a price runner (any provider) as tracked background work. When the
 // handler is closing the job is not started and ends as DONE with ERROR items.
-func (h *Handler) startYahooJob(job *priceJob, run func()) {
+func (h *Handler) startJobRunner(job *priceJob, run func()) {
 	if h.goBackground(run) {
 		return
 	}
@@ -257,7 +257,7 @@ func (h *Handler) runYahooPrices(job *priceJob, rows []database.SavingPlanItem, 
 	var prefetch sync.WaitGroup
 	defer prefetch.Wait()
 	for _, ccy := range h.expectedCurrencies(ctx, rows) {
-		prefetch.Go(func() { rate(ccy) })
+		prefetch.Go(func() { _, _ = rate(ccy) })
 	}
 	item := func(i int, attrs ...any) []any {
 		return append([]any{"user", job.user, "instrument", rows[i].InstrumentID, "isin", rows[i].ISIN, "date", date}, attrs...)
@@ -468,7 +468,14 @@ func (h *Handler) realtimeEstimate(ctx context.Context, rows []database.SavingPl
 // live rate can be had, the ECB reference rate is used and labelled as such.
 // It only runs when the user asked for it.
 func (h *Handler) runYahooRealtime(job *priceJob, rows []database.SavingPlanItem, date string) {
-	ctx, cancel := context.WithTimeout(h.ctx, 10*time.Minute)
+	h.runYahooRealtimeWithin(h.ctx, 10*time.Minute, job, rows, date)
+}
+
+// runYahooRealtimeWithin is runYahooRealtime under a parent context and a time
+// limit, for callers that wait for the run (starring a title) instead of
+// handing it to a background job.
+func (h *Handler) runYahooRealtimeWithin(parent context.Context, limit time.Duration, job *priceJob, rows []database.SavingPlanItem, date string) {
+	ctx, cancel := context.WithTimeout(parent, limit)
 	defer cancel()
 	h.jobs.mu.Lock()
 	job.Status = "RUNNING"
@@ -536,7 +543,7 @@ func (h *Handler) runYahooRealtime(job *priceJob, rows []database.SavingPlanItem
 	var prefetch sync.WaitGroup
 	defer prefetch.Wait()
 	for _, ccy := range expected {
-		prefetch.Go(func() { rate(ccy) })
+		prefetch.Go(func() { _, _ = rate(ccy) })
 	}
 	// The rows are independent, so they run in parallel; the gateway caps the
 	// requests in flight. Rows finish in any order and are stored by index.

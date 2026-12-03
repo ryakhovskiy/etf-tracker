@@ -32,7 +32,10 @@ const type = value => fireEvent.change(screen.getByRole('combobox'), { target: {
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 function mockFetch(t, handler) {
   const calls = [];
-  t.mock.method(globalThis, 'fetch', async (url, init) => { calls.push({ url, init }); return handler(url, init) ?? json([]); });
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url.endsWith('/api/config/search')) return json({ minQueryLength: 3, onlineDelayMs: 10000 });
+    calls.push({ url, init }); return handler(url, init) ?? json([]);
+  });
   return calls;
 }
 const mountPicker = (props = {}) => render(React.createElement(InstrumentPicker, { initial: { ...initial, ...props } }));
@@ -48,7 +51,7 @@ test('formatters follow the German display conventions', () => {
   assert.deepEqual(highlightParts('Apple', ''), [{ text: 'Apple', match: false }]);
 });
 
-test('Search button sits right of the input, is disabled below 4 characters, and shows a spinner without changing its label', async t => {
+test('Search button sits right of the input, is disabled below 3 characters, and shows a spinner without changing its label', async t => {
   let release;
   mockFetch(t, url => isOnline(url) ? new Promise(resolve => { release = () => resolve(json(euler(online))); }) : json([]));
   mountPicker();
@@ -58,8 +61,8 @@ test('Search button sits right of the input, is disabled below 4 characters, and
   assert.ok(button.previousElementSibling.contains(input), 'button follows the input in the same row');
   assert.equal(input.getAttribute('placeholder'), 'Name, ticker, ISIN or WKN');
   assert.equal(button.disabled, true);
-  type('hsb'); assert.equal(button.disabled, true);
-  type('hsbc'); assert.equal(button.disabled, false);
+  type('hs'); assert.equal(button.disabled, true);
+  type('hsb'); assert.equal(button.disabled, false);
   assert.ok(button.querySelector('.icon') !== null && button.querySelector('.spin') === null);
   fireEvent.click(button);
   await waitFor(() => assert.equal(button.getAttribute('aria-busy'), 'true'));
@@ -77,7 +80,7 @@ test('Enter runs the online search, Enter on a highlighted row selects it, and t
   assert.ok(screen.queryByRole('button', { name: 'Clear search' }) === null);
   type('hsbc');
   await screen.findByRole('option', { name: /IE00B4X9L533/ });
-  assert.equal(calls.filter(c => isOnline(c.url)).length, 0, 'typing alone never searches online');
+  assert.equal(calls.filter(c => isOnline(c.url)).length, 0, 'the configured online pause has not elapsed');
   fireEvent.keyDown(input, { key: 'Enter' });
   await screen.findByRole('option', { name: /HMWA\.L/ });
   assert.equal(calls.filter(c => isOnline(c.url)).length, 1);

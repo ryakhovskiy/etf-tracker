@@ -164,7 +164,9 @@ func TestAlphaJobRunningImmediatePersistenceAndBudgetExhaustion(t *testing.T) {
 	h.av.Limits.Minute = 1000000
 	h.av.Limits.User = 1
 	p, _ := h.store.SavePortfolio(ctx, user, 0, "Budget")
-	h.store.AddItems(ctx, user, p.ID, []int64{1, 2, 3})
+	if _, err := h.store.AddItems(ctx, user, p.ID, []int64{1, 2, 3}); err != nil {
+		t.Fatal(err)
+	}
 	for i := int64(1); i <= 3; i++ {
 		if err := h.store.LinkSymbol(ctx, user, i, fmt.Sprintf("S%d", i), "EUR", ""); err != nil {
 			t.Fatal(err)
@@ -206,7 +208,9 @@ func TestAlphaMissingFXNeverSpendsAndSymbolRoutes(t *testing.T) {
 	cookies := auditLogin(t, h, handler)
 	ctx := context.Background()
 	p, _ := h.store.SavePortfolio(ctx, "google-user-1", 0, "FX")
-	h.store.AddItems(ctx, "google-user-1", p.ID, []int64{1})
+	if _, err := h.store.AddItems(ctx, "google-user-1", p.ID, []int64{1}); err != nil {
+		t.Fatal(err)
+	}
 	h.fx.Provider = &fxTestProvider{missing: true}
 	request := func(method, path, body string, status int) {
 		t.Helper()

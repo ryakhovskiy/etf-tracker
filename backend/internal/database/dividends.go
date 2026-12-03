@@ -84,7 +84,7 @@ func (s *Store) DividendSnapshot(ctx context.Context, user string, id int64) (Di
 	for rows.Next() {
 		var it DividendItem
 		if err = rows.Scan(&it.InstrumentID, &it.Ticker, &it.ISIN, &it.Name); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return out, err
 		}
 		index[it.InstrumentID] = len(out.Items)
@@ -101,7 +101,7 @@ func (s *Store) DividendSnapshot(ctx context.Context, user string, id int64) (Di
 		var item int64
 		var h holding
 		if err = rows.Scan(&item, &h.date, &h.qty); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return out, err
 		}
 		if out.FirstTradeDate == "" || h.date < out.FirstTradeDate {
@@ -122,7 +122,7 @@ func (s *Store) DividendSnapshot(ctx context.Context, user string, id int64) (Di
 		var item int64
 		var e StoredDividend
 		if err = rows.Scan(&item, &e.ExDate, &e.AmountE6, &e.Currency, &e.CloseBeforeE4); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return out, err
 		}
 		out.Events[item] = append(out.Events[item], e)
@@ -134,7 +134,7 @@ func (s *Store) DividendSnapshot(ctx context.Context, user string, id int64) (Di
 	if err != nil {
 		return out, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		st, err := scanSync(rows)
 		if err != nil {
@@ -198,7 +198,7 @@ func (s *Store) SaveDividends(ctx context.Context, id int64, h *marketdata.Divid
 		for rows.Next() {
 			var day string
 			if err = rows.Scan(&day); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return err
 			}
 			if !keep[day] {

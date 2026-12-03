@@ -64,7 +64,9 @@ func TestCSVReference(t *testing.T) {
 				t.Fatalf("%+v %v", result, e)
 			}
 			var n int
-			s.db.QueryRow("SELECT COUNT(*) FROM instruments WHERE source='CSV'").Scan(&n)
+			if err := s.db.QueryRow("SELECT COUNT(*) FROM instruments WHERE source='CSV'").Scan(&n); err != nil {
+				t.Fatal(err)
+			}
 			if n != 0 {
 				t.Fatal(n)
 			}
@@ -191,20 +193,28 @@ func TestCSVSettingsPersistence(t *testing.T) {
 		t.Fatal("timestamp not updated")
 	}
 	for _, raw := range []string{"bad json", "null", `{"delimiter":","}`} {
-		s.db.Exec("UPDATE csv_import_settings SET settings=? WHERE user_id='alice'", raw)
+		if _, err := s.db.Exec("UPDATE csv_import_settings SET settings=? WHERE user_id='alice'", raw); err != nil {
+			t.Fatal(err)
+		}
 		v, e = s.CSVSettings(ctx, "alice")
 		if e != nil || v.Saved {
 			t.Fatal(v, e)
 		}
 	}
-	s.db.Exec(`UPDATE csv_import_settings SET schema_version=0,settings='{"unknown":1,"delimiter":"|","mapping":{"isin":{"header":"ISIN"}}}' WHERE user_id='alice'`)
+	if _, err := s.db.Exec(`UPDATE csv_import_settings SET schema_version=0,settings='{"unknown":1,"delimiter":"|","mapping":{"isin":{"header":"ISIN"}}}' WHERE user_id='alice'`); err != nil {
+		t.Fatal(err)
+	}
 	v, e = s.CSVSettings(ctx, "alice")
 	if e != nil || !v.Saved || v.Settings.Delimiter != "|" || v.Settings.Mapping["price"] == nil {
 		t.Fatal(v, e)
 	}
-	s.db.Exec("DELETE FROM users WHERE id='alice'")
+	if _, err := s.db.Exec("DELETE FROM users WHERE id='alice'"); err != nil {
+		t.Fatal(err)
+	}
 	var n int
-	s.db.QueryRow("SELECT COUNT(*) FROM csv_import_settings").Scan(&n)
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM csv_import_settings").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
 	if n != 0 {
 		t.Fatal("settings did not cascade")
 	}
@@ -233,7 +243,9 @@ func TestCSVResolutionAndDuplicates(t *testing.T) {
 	if v.Rows[0].Status != "WILL_ADD_TO_PORTFOLIO" {
 		t.Fatal(v)
 	}
-	s.AddItems(ctx, "alice", id, []int64{1})
+	if _, err := s.AddItems(ctx, "alice", id, []int64{1}); err != nil {
+		t.Fatal(err)
+	}
 	v = validateRows(t, s, id, row)
 	if v.Rows[0].Status != "OK" {
 		t.Fatal(v)
@@ -282,14 +294,18 @@ func TestCSVResolutionAndDuplicates(t *testing.T) {
 	if _, e = commitPreview(s, id, v); e != nil {
 		t.Fatal(e)
 	}
-	s.db.Exec("UPDATE instruments SET wkn=NULL WHERE isin=?", row.Fields.ISIN)
+	if _, err := s.db.Exec("UPDATE instruments SET wkn=NULL WHERE isin=?", row.Fields.ISIN); err != nil {
+		t.Fatal(err)
+	}
 	row.Fields.Date = "2024-07-01"
 	v = validateRows(t, s, id, row)
 	if _, e = commitPreview(s, id, v); e != nil {
 		t.Fatal(e)
 	}
 	var wkn string
-	s.db.QueryRow("SELECT wkn FROM instruments WHERE isin=?", row.Fields.ISIN).Scan(&wkn)
+	if err := s.db.QueryRow("SELECT wkn FROM instruments WHERE isin=?", row.Fields.ISIN).Scan(&wkn); err != nil {
+		t.Fatal(err)
+	}
 	if wkn != "A0YED1" {
 		t.Fatal(wkn)
 	}
@@ -310,17 +326,23 @@ func TestCSVImportAtomicStaleAndLimits(t *testing.T) {
 	}
 	for _, table := range []string{"transactions", "transaction_lines", "portfolio_items", "csv_import_settings"} {
 		var n int
-		s.db.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&n)
+		if err := s.db.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
 		if n != 0 {
 			t.Fatal("partial write", table, n)
 		}
 	}
 	var n int
-	s.db.QueryRow("SELECT COUNT(*) FROM instruments WHERE source='CSV'").Scan(&n)
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM instruments WHERE source='CSV'").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
 	if n != 0 {
 		t.Fatal("partial instrument write")
 	}
-	s.db.Exec("DROP TRIGGER fail_csv")
+	if _, err := s.db.Exec("DROP TRIGGER fail_csv"); err != nil {
+		t.Fatal(err)
+	}
 	if _, e := commitPreview(s, id, v); e != nil {
 		t.Fatal(e)
 	}
@@ -365,10 +387,14 @@ func TestCSVWarningsAndEditing(t *testing.T) {
 		r := sampleRow()
 		b, _ := json.Marshal(r.Fields)
 		var fields map[string]string
-		json.Unmarshal(b, &fields)
+		if err := json.Unmarshal(b, &fields); err != nil {
+			t.Fatal(err)
+		}
 		fields[tc.field] = tc.value
 		b, _ = json.Marshal(fields)
-		json.Unmarshal(b, &r.Fields)
+		if err := json.Unmarshal(b, &r.Fields); err != nil {
+			t.Fatal(err)
+		}
 		v := validateRows(t, s, id, r)
 		if v.Rows[0].Status != "ERROR" {
 			t.Fatal(tc, v)
@@ -436,7 +462,9 @@ func TestCSVNewInstrumentCapAndMetadata(t *testing.T) {
 		t.Fatal(result, e)
 	}
 	var name, ticker, source string
-	s.db.QueryRow("SELECT name,ticker,source FROM instruments WHERE isin=?", first.Fields.ISIN).Scan(&name, &ticker, &source)
+	if err := s.db.QueryRow("SELECT name,ticker,source FROM instruments WHERE isin=?", first.Fields.ISIN).Scan(&name, &ticker, &source); err != nil {
+		t.Fatal(err)
+	}
 	if name != first.Fields.Name || ticker != "FIRST" || source != "CSV" {
 		t.Fatal(name, ticker, source)
 	}
@@ -471,7 +499,9 @@ func TestCSVSettingsRequestTypes(t *testing.T) {
 	good, _ := json.Marshal(DefaultCSVSettings())
 	for _, key := range []string{"headerRow", "stripEuro", "skipLines", "mapping", "encoding"} {
 		var fields map[string]json.RawMessage
-		json.Unmarshal(good, &fields)
+		if err := json.Unmarshal(good, &fields); err != nil {
+			t.Fatal(err)
+		}
 		fields[key] = json.RawMessage("null")
 		raw, _ := json.Marshal(fields)
 		if _, e := DecodeCSVSettings(raw); e == nil {

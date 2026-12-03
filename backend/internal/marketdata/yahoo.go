@@ -81,7 +81,7 @@ func (y *YahooHTTP) Get(ctx context.Context, rawURL string) (int, http.Header, [
 		logUpstream(y.log, slog.LevelError, ProviderYahoo, "request failed", "elapsed", time.Since(started).Round(time.Millisecond).String(), "error", cleanErr(err))
 		return 0, nil, nil, ErrUpstream
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	b, err := io.ReadAll(io.LimitReader(res.Body, 8<<20))
 	if err != nil {
 		logUpstream(y.log, slog.LevelError, ProviderYahoo, "reading response failed", "status", res.StatusCode, "error", cleanErr(err))
@@ -349,7 +349,7 @@ func (g *YahooGateway) buildSession(ctx context.Context, user string) (string, u
 		a = &sessionAttempt{done: make(chan struct{})}
 		g.attempt = a
 		g.attempts.Add(1)
-		go g.runAttempt(a, user)
+		go g.runAttempt(a, user) // #nosec G118 -- one shared session build for all waiters, so it must outlive any single request; it runs on the gateway lifetime g.life, bounded by sessionBuildTimeout
 	}
 	g.sessMu.Unlock()
 	select {
@@ -990,7 +990,7 @@ var pickNoise = map[string]bool{"ucits": true, "etf": true, "acc": true, "accumu
 
 func nameTokens(s string) map[string]bool {
 	out := map[string]bool{}
-	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9') }) {
+	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return (r < 'a' || r > 'z') && (r < '0' || r > '9') }) {
 		if !pickNoise[w] {
 			out[w] = true
 		}

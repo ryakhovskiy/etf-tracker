@@ -245,7 +245,7 @@ func quoteFailure(err error) string {
 // runEulerpoolPrices prices a job from Eulerpool only. Anything it cannot price
 // ends as NEEDS_BACKUP; Alpha Vantage is never called from here.
 func (h *Handler) runEulerpoolPrices(job *priceJob, rows []database.SavingPlanItem, date string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(h.ctx, 5*time.Minute) // a child of the handler's context, so Close stops the job
 	defer cancel()
 	h.jobs.mu.Lock()
 	job.Status = "RUNNING"

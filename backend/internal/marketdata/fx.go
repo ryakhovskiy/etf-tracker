@@ -335,12 +335,12 @@ func (f *Frankfurter) get(ctx context.Context, path string, out any) error {
 				if t, e := http.ParseTime(res.Header.Get("Retry-After")); e == nil {
 					delay = max(0, int(time.Until(t).Seconds()))
 				} else {
-					res.Body.Close()
+					_ = res.Body.Close()
 					logUpstream(f.Log, slog.LevelError, "FRANKFURTER", "503 without usable Retry-After", "path", path)
 					return ErrUpstream
 				}
 			}
-			res.Body.Close()
+			_ = res.Body.Close()
 			logUpstream(f.Log, slog.LevelWarn, "FRANKFURTER", "503; retrying once", "path", path, "retryAfterSeconds", delay)
 			if delay < 0 {
 				delay = 0
@@ -358,18 +358,18 @@ func (f *Frankfurter) get(ctx context.Context, path string, out any) error {
 			continue
 		}
 		if res.StatusCode == 404 || res.StatusCode == 422 {
-			res.Body.Close()
+			_ = res.Body.Close()
 			logUpstream(f.Log, slog.LevelWarn, "FRANKFURTER", "no rate available", "path", path, "status", res.StatusCode)
 			return ErrFXUnavailable
 		}
 		if res.StatusCode != 200 {
 			body, _ := io.ReadAll(io.LimitReader(res.Body, 512))
-			res.Body.Close()
+			_ = res.Body.Close()
 			logUpstream(f.Log, slog.LevelError, "FRANKFURTER", "error response", "path", path, "status", res.StatusCode, "body", snippet(body))
 			return ErrUpstream
 		}
 		err = json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(out)
-		res.Body.Close()
+		_ = res.Body.Close()
 		if err != nil {
 			logUpstream(f.Log, slog.LevelError, "FRANKFURTER", "unreadable response", "path", path, "error", err.Error())
 			return ErrUpstream

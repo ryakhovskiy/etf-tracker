@@ -61,7 +61,10 @@ func poll(ctx context.Context, handler http.Handler, cookies []*http.Cookie, key
 	handler.ServeHTTP(w, r)
 	res := pollResult{code: w.Code, body: w.Body.String()}
 	if w.Code == 200 {
-		json.Unmarshal(w.Body.Bytes(), &res.job)
+		if err := json.Unmarshal(w.Body.Bytes(), &res.job); err != nil {
+			// No *testing.T here (runs in goroutines): surface it through the body the tests assert on.
+			res.body = "undecodable job response: " + err.Error() + ": " + res.body
+		}
 	}
 	return res
 }
@@ -383,7 +386,9 @@ func TestHeldJobRequestSurvivesCloseThenStoreClose(t *testing.T) {
 	held := pollAsync(context.Background(), handler, cookies, "j1", "?since=1")
 	awaitRegistered(t, h, job)
 	h.Close()
-	h.store.Close() // what main does next
+	if err := h.store.Close(); err != nil { // what main does next
+		t.Error(err)
+	}
 	r := answerWithin(t, held, 2*time.Second, "held request after Close")
 	if r.code != 200 || r.job.Version != 1 || len(r.job.Items) != 2 || r.job.Status != "RUNNING" {
 		t.Fatalf("%d %s", r.code, r.body)
@@ -472,7 +477,9 @@ func TestEveryRunnerBumpsTheJobVersion(t *testing.T) {
 		h.av.Limits.Minute = 1000000
 		h.av.Limits.User = 10
 		p, _ := h.store.SavePortfolio(ctx, pollUser, 0, "AV")
-		h.store.AddItems(ctx, pollUser, p.ID, []int64{1})
+		if _, err := h.store.AddItems(ctx, pollUser, p.ID, []int64{1}); err != nil {
+			t.Fatal(err)
+		}
 		if err := h.store.LinkSymbol(ctx, pollUser, 1, "S1", "EUR", ""); err != nil {
 			t.Fatal(err)
 		}
@@ -531,7 +538,7 @@ func TestServerShutdownReleasesHeldLongPollsBeforeTheGraceDeadline(t *testing.T)
 			held <- answer{err: err}
 			return
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		a := answer{code: resp.StatusCode}
 		a.err = json.NewDecoder(resp.Body).Decode(&a.job)
 		held <- a
@@ -550,8 +557,10 @@ func TestServerShutdownReleasesHeldLongPollsBeforeTheGraceDeadline(t *testing.T)
 	if err := srv.Config.Shutdown(ctx); err != nil {
 		t.Fatalf("Shutdown did not finish within %v: %v", grace, err)
 	}
-	h.Close()       // main's deferred Close
-	h.store.Close() // then the store
+	h.Close()                               // main's deferred Close
+	if err := h.store.Close(); err != nil { // then the store
+		t.Error(err)
+	}
 	if d := time.Since(start); d > grace/2 {
 		t.Fatalf("shutdown and cleanup took %v", d)
 	}
@@ -624,7 +633,7 @@ func TestJobRefusedAfterCloseBumpsTheVersionPerItem(t *testing.T) {
 	job := putJob(h, pollUser, "j1", 3)
 	job.Status = "QUEUED"
 	ran := false
-	h.startYahooJob(job, func() { ran = true })
+	h.startJobRunner(job, func() { ran = true })
 	if ran {
 		t.Fatal("the runner executed on a closed handler")
 	}

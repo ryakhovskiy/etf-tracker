@@ -98,3 +98,24 @@ func TestYahooConfiguration(t *testing.T) {
 		})
 	}
 }
+
+func TestSearchOnlineDelayConfiguration(t *testing.T) {
+	t.Setenv("SEARCH_ONLINE_DELAY_MS", "")
+	if cfg, err := Load(); err != nil || cfg.SearchOnlineDelayMS != 1000 {
+		t.Fatalf("default: %d %v", cfg.SearchOnlineDelayMS, err)
+	}
+	for value, want := range map[string]int{"0": 0, "250": 250, "10000": 10000} {
+		t.Setenv("SEARCH_ONLINE_DELAY_MS", value)
+		if cfg, err := Load(); err != nil || cfg.SearchOnlineDelayMS != want {
+			t.Fatalf("%s: %d %v", value, cfg.SearchOnlineDelayMS, err)
+		}
+	}
+	for _, value := range []string{"-1", "10001", "1.5", "fast", "1s"} {
+		t.Run(value, func(t *testing.T) {
+			t.Setenv("SEARCH_ONLINE_DELAY_MS", value)
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), "SEARCH_ONLINE_DELAY_MS") {
+				t.Fatalf("accepted %q: %v", value, err)
+			}
+		})
+	}
+}

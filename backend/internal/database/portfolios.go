@@ -7,8 +7,8 @@ import (
 	"strings"
 )
 
-var ErrNameTaken = errors.New("A portfolio with this name already exists.")
-var ErrInvalid = errors.New("Invalid instrument ids.")
+var ErrNameTaken = errors.New("A portfolio with this name already exists.") //nolint:staticcheck // user-facing message, shown verbatim by the API
+var ErrInvalid = errors.New("Invalid instrument ids.")                      //nolint:staticcheck // user-facing message, shown verbatim by the API
 
 type Portfolio struct {
 	ID        int64  `json:"id"`
@@ -32,6 +32,9 @@ type Instrument struct {
 	ISIN        string  `json:"isin"`
 	WKN         *string `json:"wkn"`
 	InPortfolio bool    `json:"inPortfolio"`
+	// Favorite is whether the asking user has starred the title. Only searches
+	// fill it; other responses carrying an Instrument leave it false.
+	Favorite bool `json:"favorite"`
 }
 
 func (s *Store) Portfolios(ctx context.Context, user string) ([]Portfolio, error) {
@@ -39,7 +42,7 @@ func (s *Store) Portfolios(ctx context.Context, user string) ([]Portfolio, error
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	result := []Portfolio{}
 	for rows.Next() {
 		var p Portfolio
@@ -57,7 +60,7 @@ func (s *Store) Portfolio(ctx context.Context, user string, id int64) (Portfolio
 	if err != nil {
 		return p, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	p.InstrumentIDs = []int64{}
 	p.ItemLimit = s.limits.Items
 	for rows.Next() {
@@ -139,8 +142,8 @@ func (s *Store) DeletePortfolio(ctx context.Context, user string, id int64) erro
 		if count == 0 {
 			return ErrNotFound
 		}
-		// Favorites that only this portfolio held go in the same transaction.
-		return pruneFavorites(ctx, conn, user)
+		// Favorites are independent of portfolios: deleting one never un-stars a title.
+		return nil
 	})
 }
 
@@ -213,8 +216,8 @@ func (s *Store) RemoveItem(ctx context.Context, user string, id, item int64) err
 		if n == 0 {
 			return ErrNotFound
 		}
-		// A title no portfolio of the user holds any more cannot stay a favorite.
-		return pruneFavorites(ctx, conn, user)
+		// A favorite stays starred when its title leaves the last portfolio.
+		return nil
 	})
 }
 func (s *Store) Search(ctx context.Context, user, q string, portfolio int64) ([]Instrument, error) {
@@ -224,28 +227,28 @@ func (s *Store) Search(ctx context.Context, user, q string, portfolio int64) ([]
 	if err != nil {
 		return nil, err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if _, err = conn.ExecContext(ctx, "BEGIN"); err != nil {
 		return nil, err
 	}
-	defer conn.ExecContext(context.Background(), "ROLLBACK")
+	defer func() { _, _ = conn.ExecContext(context.Background(), "ROLLBACK") }()
 	if portfolio != 0 {
 		if err := owns(ctx, conn, user, portfolio); err != nil {
 			return nil, err
 		}
 	}
 	escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q)
-	rows, err := conn.QueryContext(ctx, `SELECT id,type,name,ticker,COALESCE(isin,''),wkn,COALESCE(figi,''),COALESCE(exch_code,''),EXISTS(SELECT 1 FROM portfolio_items WHERE portfolio_id=? AND instrument_id=i.id) FROM instruments i
+	rows, err := conn.QueryContext(ctx, `SELECT id,type,name,ticker,COALESCE(isin,''),wkn,COALESCE(figi,''),COALESCE(exch_code,''),EXISTS(SELECT 1 FROM portfolio_items WHERE portfolio_id=? AND instrument_id=i.id),EXISTS(SELECT 1 FROM favorites WHERE user_id=? AND instrument_id=i.id) FROM instruments i
  WHERE ticker LIKE ? ESCAPE '\' OR isin LIKE ? ESCAPE '\' OR wkn LIKE ? ESCAPE '\' OR name LIKE ? ESCAPE '\' OR figi LIKE ? ESCAPE '\'
  ORDER BY CASE WHEN ticker=? COLLATE NOCASE OR isin=? COLLATE NOCASE OR wkn=? COLLATE NOCASE THEN 0
- WHEN ticker LIKE ? ESCAPE '\' OR isin LIKE ? ESCAPE '\' OR wkn LIKE ? ESCAPE '\' OR name LIKE ? ESCAPE '\' THEN 1 ELSE 2 END, name ASC LIMIT 10`, portfolio, "%"+escaped+"%", "%"+escaped+"%", "%"+escaped+"%", "%"+escaped+"%", "%"+escaped+"%", q, q, q, escaped+"%", escaped+"%", escaped+"%", escaped+"%")
+ WHEN ticker LIKE ? ESCAPE '\' OR isin LIKE ? ESCAPE '\' OR wkn LIKE ? ESCAPE '\' OR name LIKE ? ESCAPE '\' THEN 1 ELSE 2 END, name ASC LIMIT 10`, portfolio, user, "%"+escaped+"%", "%"+escaped+"%", "%"+escaped+"%", "%"+escaped+"%", "%"+escaped+"%", q, q, q, escaped+"%", escaped+"%", escaped+"%", escaped+"%")
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var i Instrument
-		if err := rows.Scan(&i.ID, &i.Type, &i.Name, &i.Ticker, &i.ISIN, &i.WKN, &i.FIGI, &i.ExchCode, &i.InPortfolio); err != nil {
+		if err := rows.Scan(&i.ID, &i.Type, &i.Name, &i.Ticker, &i.ISIN, &i.WKN, &i.FIGI, &i.ExchCode, &i.InPortfolio, &i.Favorite); err != nil {
 			return nil, err
 		}
 		result = append(result, i)

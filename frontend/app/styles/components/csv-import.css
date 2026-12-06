@@ -64,3 +64,15 @@
   .csv-import fieldset { padding: 16px; }
   .csv-actions > button, .csv-import-cta > button { flex: 1 1 100%; }
 }
+
+/* ---------- Export pop-up and button ---------- */
+.csv-export { display: grid; gap: 12px; min-width: 0; }
+.csv-export p { margin: 0; overflow-wrap: anywhere; }
+.csv-export-dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.csv-export-dates label { display: block; margin: 0; }
+.csv-export-dates input { display: block; width: 100%; min-width: 0; margin-top: 8px; }
+.csv-export-button-note { flex-basis: 100%; margin: 0; color: var(--text-muted); font-size: 13px; }
+@media (max-width: 640px) {
+  .csv-export-dates { grid-template-columns: minmax(0, 1fr); }
+  .csv-file-control > .csv-export-button { flex: 1 1 100%; }
+}

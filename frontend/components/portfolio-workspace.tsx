@@ -17,7 +17,7 @@ const tabs: { path: PortfolioTab; label: string; short?: string; Icon: (props: {
   { path: "dashboard", label: "Dashboard", Icon: IconDashboard },
   { path: "transactions", label: "Transactions", Icon: IconTransactions },
   { path: "dividends", label: "Dividends", Icon: IconDividends },
-  { path: "import", label: "Import", Icon: IconImport },
+  { path: "import", label: "Import/Export", short: "CSV", Icon: IconImport },
   { path: "items", label: "Manage items", short: "Items", Icon: IconItems },
 ];
 
@@ -28,7 +28,7 @@ export function PortfolioPanels({ portfolio, activeTab }: { portfolio: Portfolio
     <div hidden={activeTab !== "dashboard"} aria-label="Dashboard view"><Dashboard id={id} /></div>
     <div hidden={activeTab !== "transactions"} aria-label="Transactions view"><Transactions id={id} /></div>
     <div hidden={activeTab !== "dividends"} aria-label="Dividends view"><Suspense fallback={null}><Dividends id={id} /></Suspense></div>
-    <div hidden={activeTab !== "import"} aria-label="Import view"><CSVImport id={id} /></div>
+    <div hidden={activeTab !== "import"} aria-label="Import/Export view"><CSVImport id={id} name={portfolio.name} /></div>
     <div hidden={activeTab !== "items"} aria-label="Manage items view"><PortfolioItems initial={portfolio} /></div>
   </TransactionDraftProvider></PortfolioUpdatesProvider>;
 }

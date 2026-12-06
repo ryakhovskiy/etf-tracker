@@ -18,11 +18,13 @@ import {
   type Preview,
   type SettingsResult,
 } from "../lib/csv-import";
+import { CSVExport } from "./csv-export";
 import { Modal } from "./modal";
 import { usePortfolioUpdates } from "./portfolio-updates";
 import { PageSize, TableCells, useTableColumns } from "./table-controls";
+import type { TransactionPage } from "../lib/transactions";
 
-export function CSVImport({ id }: { id: string }) {
+export function CSVImport({ id, name = "portfolio" }: { id: string; name?: string }) {
   const [pageSize, setPageSize] = useState(100);
   const columns = useTableColumns([
     "Include",
@@ -32,7 +34,7 @@ export function CSVImport({ id }: { id: string }) {
     "Duplicate decision",
     "Actions",
   ]);
-  const { changed, activeTab } = usePortfolioUpdates();
+  const { changed, activeTab, revision } = usePortfolioUpdates();
 
   const [stored, setStored] = useState<SettingsResult | null>(null);
   const [settings, setSettings] = useState(defaultSettings);
@@ -51,6 +53,9 @@ export function CSVImport({ id }: { id: string }) {
   const [filter, setFilter] = useState("All");
   const [page, setPage] = useState(1);
   const [cellText, setCellText] = useState<Record<string, string>>({});
+  const [lineCount, setLineCount] = useState<number | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exported, setExported] = useState("");
 
   const original = useRef(new Map<number, ImportRow>());
   const excluded = useRef(new Set<number>());
@@ -81,6 +86,22 @@ export function CSVImport({ id }: { id: string }) {
       live = false;
     };
   }, [activeTab]);
+
+  // Only used to disable the export button for an empty portfolio. If it fails, the pop-up reports the problem.
+  useEffect(() => {
+    if (activeTab !== "import") return;
+    let live = true;
+    api<TransactionPage>(`/api/portfolios/${id}/transactions?page=1&pageSize=1`)
+      .then((page) => {
+        if (live) setLineCount(page.total);
+      })
+      .catch(() => {
+        if (live) setLineCount(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, [id, revision, activeTab]);
 
   useEffect(() => {
     if (!dirty || activeTab !== "import") return;
@@ -422,7 +443,7 @@ export function CSVImport({ id }: { id: string }) {
 
   return (
     <section className="csv-import">
-      <h2>Import CSV</h2>
+      <h2>Import / Export CSV</h2>
       {error && (
         <p role="alert" className="error">
           {error}
@@ -431,6 +452,11 @@ export function CSVImport({ id }: { id: string }) {
       {success && (
         <p role="status" className="toast">
           {success}. <Link href={`/portfolios/${id}/dashboard`}>Dashboard</Link>
+        </p>
+      )}
+      {exported && (
+        <p role="status" className="toast" data-testid="csv-export-status">
+          {exported}
         </p>
       )}
       {!stored ? (
@@ -461,6 +487,7 @@ export function CSVImport({ id }: { id: string }) {
                   setRows([]);
                   setEdited(false);
                   setSuccess("");
+                  setExported("");
                   if (next && next.size > 1048576) {
                     setError("File must be at most 1 MB.");
                     return;
@@ -490,6 +517,33 @@ export function CSVImport({ id }: { id: string }) {
                 </svg>
                 Choose file
               </button>
+              <button
+                type="button"
+                className="csv-file-button csv-export-button"
+                disabled={busy || saving || lineCount === 0}
+                aria-describedby={lineCount === 0 ? `csv-export-note-${id}` : undefined}
+                onClick={() => setExporting(true)}
+              >
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 4v12m-4-4 4 4 4-4M4 16v4h16v-4" />
+                </svg>
+                Export transactions
+              </button>
+              {lineCount === 0 && (
+                <span id={`csv-export-note-${id}`} className="csv-export-button-note">
+                  No transactions to export
+                </span>
+              )}
               {file && (
                 <span className="csv-file-name">
                   {file.name} · {file.size.toLocaleString("de-DE")} bytes
@@ -1052,6 +1106,15 @@ export function CSVImport({ id }: { id: string }) {
             </button>
           </div>
         </Modal>
+      )}
+      {exporting && stored && (
+        <CSVExport
+          id={id}
+          name={name}
+          settings={settings}
+          close={() => setExporting(false)}
+          done={setExported}
+        />
       )}
     </section>
   );

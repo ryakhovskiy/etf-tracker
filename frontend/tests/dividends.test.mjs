@@ -255,7 +255,7 @@ test('a sync already running when the tab opens is followed instead of starting 
  await waitFor(() => assert.deepEqual(polls, [null, '1']));
 });
 
-test('skeleton cards while loading; the tab sits between Transactions and Import', async t => {
+test('skeleton cards while loading; the tab sits between Transactions and Import/Export', async t => {
  let release;
  t.mock.method(globalThis, 'fetch', async url => {
   if (url.includes('/dividends?')) { await new Promise(resolve => { release = resolve; }); return json(calendar()); }
@@ -267,7 +267,7 @@ test('skeleton cards while loading; the tab sits between Transactions and Import
  const view = render(React.createElement(AppRouterContext.Provider, { value: router }, React.createElement(RouterContext.Provider, { value: router },
   React.createElement(PathnameContext.Provider, { value: '/portfolios/1/dividends' }, React.createElement(PortfolioWorkspace, { portfolio })))));
  const tabs = [...view.container.querySelectorAll('.portfolio-tabs a')].map(a => a.textContent);
- assert.deepEqual(tabs, ['Dashboard', 'Transactions', 'Dividends', 'Import', 'Manage items']);
+ assert.deepEqual(tabs, ['Dashboard', 'Transactions', 'Dividends', 'Import/Export', 'Manage items']);
  assert.equal(screen.getByRole('link', { name: 'Dividends' }).getAttribute('aria-current'), 'page');
  const panel = view.container.querySelector('[aria-label="Dividends view"]');
  assert.equal(panel.hidden, false);

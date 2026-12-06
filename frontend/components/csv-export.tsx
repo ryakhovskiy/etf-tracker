@@ -193,6 +193,11 @@ export function CSVExport({
             {csv?.warnings.map((warning) => (
               <p key={warning} role="status" className="hint" data-testid="csv-export-warning">{warning}</p>
             ))}
+            {settings.skipLines > 0 && (
+              <p role="status" className="hint" data-testid="csv-export-skiplines-hint">
+                Skip leading lines is {settings.skipLines}. Set it to 0 before re-importing this file.
+              </p>
+            )}
             {saveError && <p role="alert" className="error">{saveError}</p>}
           </>
         )}

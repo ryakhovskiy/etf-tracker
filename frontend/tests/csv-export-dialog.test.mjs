@@ -344,6 +344,41 @@ test('blocking problems stop the export: an invalid setting, a value that cannot
   assert.equal(saveButton().disabled, true);
 });
 
+test('Skip leading lines above 0 shows a hint; Save stays enabled and the file has no extra lines', async (t) => {
+  mockAPI(t);
+  const picked = stubPicker();
+  const { spies } = mountDialog({ settings: { ...defaultSettings(), skipLines: 2 } });
+  await ready();
+  assert.equal(screen.getByTestId('csv-export-skiplines-hint').textContent, 'Skip leading lines is 2. Set it to 0 before re-importing this file.');
+  assert.equal(screen.queryAllByTestId('csv-export-warning').length, 1, 'the hint is not one of the warnings');
+  assert.equal(saveButton().disabled, false);
+  fireEvent.click(saveButton());
+  await waitFor(() => assert.equal(spies.closed, 1));
+  assert.equal(decode(picked.written[0]), [
+    '\uFEFFSymbol;ISIN;Name;Amount;Open Price;Date;Total Invest',
+    'EUNL;IE00B4X9L533;iShares Core;1;100;05.01.2024;100',
+    'EUNL;IE00B4X9L533;iShares Core;0,5;100;05.01.2024;50',
+    'OLD;;Legacy Fund;1;10;02.04.2024;10',
+    'EUNL;IE00B4X9L533;iShares Core;2,5;100;03.06.2024;250',
+    '',
+  ].join('\r\n'), 'the header is the first line: no empty lines are written before it');
+});
+
+test('Skip leading lines at 0 shows no hint', async (t) => {
+  mockAPI(t);
+  mountDialog();
+  await ready();
+  assert.ok(screen.queryByTestId('csv-export-skiplines-hint') === null);
+});
+
+test('the hint also shows next to a blocking problem', async (t) => {
+  mockAPI(t);
+  mountDialog({ settings: { ...defaultSettings(), skipLines: 1, delimiter: ',' } });
+  await ready();
+  assert.equal(screen.getByTestId('csv-export-skiplines-hint').textContent, 'Skip leading lines is 1. Set it to 0 before re-importing this file.');
+  assert.equal(saveButton().disabled, true);
+});
+
 test('ISIN not mapped is a warning, not a blocker; a missing item counts as no ISIN', async (t) => {
   mockAPI(t, { itemList: [] });
   const noIsin = { ...defaultSettings(), mapping: { ...defaultSettings().mapping, isin: null } };
@@ -480,4 +515,18 @@ test('import tab: if the count cannot be loaded the button stays usable', async 
   await settle();
   assert.equal(button.disabled, false);
   assert.ok(screen.queryByText('No transactions to export') === null);
+});
+
+test('import tab: the hint reflects the unsaved Skip leading lines on screen', async (t) => {
+  mockAPI(t);
+  mountTab();
+  await screen.findByRole('button', { name: 'Choose file' });
+  fireEvent.click(screen.getByText('Configuration', { selector: 'summary' }));
+  fireEvent.change(screen.getByLabelText('Skip leading lines'), { target: { value: '3' } });
+  await screen.findByText('Unsaved changes');
+  await waitFor(() => assert.equal(screen.getByRole('button', { name: 'Export transactions' }).disabled, false));
+  fireEvent.click(screen.getByRole('button', { name: 'Export transactions' }));
+  await ready();
+  assert.equal(screen.getByTestId('csv-export-skiplines-hint').textContent, 'Skip leading lines is 3. Set it to 0 before re-importing this file.');
+  assert.equal(saveButton().disabled, false);
 });

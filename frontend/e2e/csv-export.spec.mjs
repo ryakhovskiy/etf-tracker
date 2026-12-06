@@ -264,6 +264,32 @@ test('invalid on-screen separator settings block export instead of opening the p
   expect(await page.evaluate(() => window.csvExportQA.calls)).toEqual([]);
 });
 
+test('Skip leading lines shows a non-blocking re-import hint only above zero and leaves export bytes unchanged', async ({ page, csvFixture }) => {
+  await installPicker(page);
+  await openImport(page);
+  let dialog = await openExport(page);
+  await expect(dialog.getByTestId('csv-export-skiplines-hint')).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Save…', exact: true })).toBeEnabled();
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await page.getByText('Configuration', { exact: true }).click();
+  await page.getByLabel('Skip leading lines', { exact: true }).fill('2');
+  await expect(page.getByText('Unsaved changes', { exact: true })).toBeVisible();
+  dialog = await openExport(page);
+  await expect(dialog.getByTestId('csv-export-skiplines-hint')).toHaveText('Skip leading lines is 2. Set it to 0 before re-importing this file.');
+  await expect(dialog.getByRole('button', { name: 'Save…', exact: true })).toBeEnabled();
+  await dialog.getByRole('button', { name: 'Save…', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await writtenBytes(page)).toEqual([Array.from(csvBytes())]);
+  await expect(page.getByLabel('Skip leading lines', { exact: true })).toHaveValue('2');
+
+  await page.getByLabel('Skip leading lines', { exact: true }).fill('0');
+  dialog = await openExport(page);
+  await expect(dialog.getByTestId('csv-export-skiplines-hint')).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Save…', exact: true })).toBeEnabled();
+});
+
 test('ISIN warnings count exported lines joined to the current portfolio items', async ({ page, csvFixture }) => {
   csvFixture.items[0].isin = '';
   await installPicker(page);

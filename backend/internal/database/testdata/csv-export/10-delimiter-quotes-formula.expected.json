@@ -1,0 +1,86 @@
+{
+  "instruments": [
+    {
+      "ticker": "EVIL",
+      "name": "Evil, \"Quoted\" Fund",
+      "isin": "DE000EVILFD4",
+      "type": "ETF"
+    },
+    {
+      "ticker": "@AT",
+      "name": "=HYPERLINK(\"http://example.invalid\")",
+      "isin": "DE000FORMUL7",
+      "type": "STOCK"
+    },
+    {
+      "ticker": "-NEG",
+      "name": "+Plus Fund",
+      "isin": "DE000PLUSFD1",
+      "type": "ETF"
+    },
+    {
+      "ticker": "MULTI",
+      "name": "Zeilen\nUmbruch Fonds",
+      "isin": "DE000MULTIL3",
+      "type": "ETF"
+    }
+  ],
+  "rows": [
+    {
+      "rowNumber": 2,
+      "status": "OK",
+      "instrument": "DE000EVILFD4",
+      "fields": {
+        "date": "2023-03-14",
+        "isin": "DE000EVILFD4",
+        "ticker": "EVIL",
+        "name": "Evil, \"Quoted\" Fund",
+        "quantity": "1.500000",
+        "price": "40.0000",
+        "total": "60.00"
+      }
+    },
+    {
+      "rowNumber": 3,
+      "status": "OK",
+      "instrument": "DE000FORMUL7",
+      "fields": {
+        "date": "2023-03-14",
+        "isin": "DE000FORMUL7",
+        "ticker": "'@AT",
+        "name": "'=HYPERLINK(\"http://example.invalid\")",
+        "quantity": "2.000000",
+        "price": "33.3300",
+        "total": "66.66"
+      }
+    },
+    {
+      "rowNumber": 4,
+      "status": "OK",
+      "instrument": "DE000PLUSFD1",
+      "fields": {
+        "date": "2023-03-29",
+        "isin": "DE000PLUSFD1",
+        "ticker": "'-NEG",
+        "name": "'+Plus Fund",
+        "quantity": "10.000000",
+        "price": "15.5000",
+        "total": "155.00"
+      }
+    },
+    {
+      "rowNumber": 5,
+      "status": "OK",
+      "instrument": "DE000MULTIL3",
+      "fields": {
+        "date": "2023-03-29",
+        "isin": "DE000MULTIL3",
+        "ticker": "MULTI",
+        "name": "Zeilen\nUmbruch Fonds",
+        "quantity": "3.000000",
+        "price": "20.0000",
+        "total": "60.00"
+      }
+    }
+  ]
+}

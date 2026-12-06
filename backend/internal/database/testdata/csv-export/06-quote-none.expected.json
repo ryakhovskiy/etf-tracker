@@ -1,0 +1,66 @@
+{
+  "instruments": [
+    {
+      "ticker": "EUNL",
+      "name": "iShares Core MSCI World UCITS ETF",
+      "isin": "IE00B4X9L533",
+      "type": "ETF"
+    },
+    {
+      "ticker": "SAP",
+      "name": "SAP SE",
+      "isin": "DE0007164600",
+      "type": "STOCK"
+    },
+    {
+      "ticker": "SIE",
+      "name": "Siemens AG",
+      "isin": "DE0007236101",
+      "type": "STOCK"
+    }
+  ],
+  "rows": [
+    {
+      "rowNumber": 2,
+      "status": "OK",
+      "instrument": "IE00B4X9L533",
+      "fields": {
+        "date": "2023-05-22",
+        "isin": "IE00B4X9L533",
+        "ticker": "EUNL",
+        "name": "iShares Core MSCI World UCITS ETF",
+        "quantity": "3.000000",
+        "price": "80.0000",
+        "total": "240.00"
+      }
+    },
+    {
+      "rowNumber": 3,
+      "status": "OK",
+      "instrument": "DE0007236101",
+      "fields": {
+        "date": "2023-05-22",
+        "isin": "DE0007236101",
+        "ticker": "SIE",
+        "name": "Siemens AG",
+        "quantity": "1.250000",
+        "price": "140.0000",
+        "total": "175.00"
+      }
+    },
+    {
+      "rowNumber": 4,
+      "status": "OK",
+      "instrument": "DE0007164600",
+      "fields": {
+        "date": "2023-06-30",
+        "isin": "DE0007164600",
+        "ticker": "SAP",
+        "name": "SAP SE",
+        "quantity": "2.000000",
+        "price": "120.5000",
+        "total": "241.00"
+      }
+    }
+  ]
+}

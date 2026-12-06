@@ -1,0 +1,37 @@
+{
+  "encoding": "auto",
+  "delimiter": "|",
+  "quoteChar": "\"",
+  "headerRow": true,
+  "skipLines": 0,
+  "decimalSeparator": ",",
+  "thousandsSeparator": ".",
+  "dateFormat": "DD.MM.YYYY",
+  "stripEuro": true,
+  "mapping": {
+    "isin": {
+      "header": "ISIN"
+    },
+    "wkn": {
+      "header": "WKN-Nr"
+    },
+    "ticker": {
+      "header": "Ticker"
+    },
+    "name": {
+      "header": "Name"
+    },
+    "quantity": {
+      "header": "Stück"
+    },
+    "price": {
+      "header": "Kurs"
+    },
+    "date": {
+      "header": "Datum"
+    },
+    "total": {
+      "header": "Wert"
+    }
+  }
+}

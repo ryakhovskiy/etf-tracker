@@ -1,0 +1,54 @@
+{
+  "instruments": [
+    {
+      "ticker": "EUNL",
+      "name": "iShares Core MSCI World UCITS ETF",
+      "isin": "IE00B4X9L533",
+      "type": "ETF"
+    }
+  ],
+  "rows": [
+    {
+      "rowNumber": 2,
+      "status": "OK",
+      "instrument": "IE00B4X9L533",
+      "fields": {
+        "date": "2023-01-17",
+        "isin": "IE00B4X9L533",
+        "ticker": "EUNL",
+        "name": "iShares Core MSCI World UCITS ETF",
+        "quantity": "2.000000",
+        "price": "80.0000",
+        "total": "160.00"
+      }
+    },
+    {
+      "rowNumber": 3,
+      "status": "ERROR",
+      "instrument": null,
+      "fields": {
+        "date": "2023-01-17",
+        "isin": "",
+        "ticker": "OLD",
+        "name": "Legacy Fund",
+        "quantity": "5.000000",
+        "price": "12.5000",
+        "total": "62.50"
+      }
+    },
+    {
+      "rowNumber": 4,
+      "status": "ERROR",
+      "instrument": null,
+      "fields": {
+        "date": "2023-09-18",
+        "isin": "",
+        "ticker": "OLD",
+        "name": "Legacy Fund",
+        "quantity": "1.000000",
+        "price": "13.0000",
+        "total": "13.00"
+      }
+    }
+  ]
+}

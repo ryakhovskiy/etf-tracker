@@ -1,0 +1,37 @@
+{
+  "encoding": "auto",
+  "delimiter": ";",
+  "quoteChar": "\"",
+  "headerRow": true,
+  "skipLines": 0,
+  "decimalSeparator": ",",
+  "thousandsSeparator": ".",
+  "dateFormat": "DD/MM/YYYY",
+  "stripEuro": true,
+  "mapping": {
+    "isin": {
+      "header": "ISIN"
+    },
+    "wkn": {
+      "header": "WKN"
+    },
+    "ticker": {
+      "header": "Symbol"
+    },
+    "name": {
+      "header": "Name"
+    },
+    "quantity": {
+      "header": "Amount"
+    },
+    "price": {
+      "header": "Open Price"
+    },
+    "date": {
+      "header": "Date"
+    },
+    "total": {
+      "header": "Total Invest"
+    }
+  }
+}

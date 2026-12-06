@@ -1,0 +1,60 @@
+{
+  "instruments": [
+    {
+      "ticker": "EUNL",
+      "name": "iShares Core MSCI World UCITS ETF",
+      "isin": "IE00B4X9L533",
+      "type": "ETF"
+    },
+    {
+      "ticker": "OBR",
+      "name": "O'Brien & Co",
+      "isin": "IE000OBRIEN9",
+      "type": "STOCK"
+    }
+  ],
+  "rows": [
+    {
+      "rowNumber": 2,
+      "status": "OK",
+      "instrument": "IE000OBRIEN9",
+      "fields": {
+        "date": "2023-05-22",
+        "isin": "IE000OBRIEN9",
+        "ticker": "OBR",
+        "name": "O'Brien & Co",
+        "quantity": "4.000000",
+        "price": "60.2500",
+        "total": "241.00"
+      }
+    },
+    {
+      "rowNumber": 3,
+      "status": "OK",
+      "instrument": "IE00B4X9L533",
+      "fields": {
+        "date": "2023-05-22",
+        "isin": "IE00B4X9L533",
+        "ticker": "EUNL",
+        "name": "iShares Core MSCI World UCITS ETF",
+        "quantity": "1.500000",
+        "price": "80.0000",
+        "total": "120.00"
+      }
+    },
+    {
+      "rowNumber": 4,
+      "status": "OK",
+      "instrument": "IE000OBRIEN9",
+      "fields": {
+        "date": "2023-06-30",
+        "isin": "IE000OBRIEN9",
+        "ticker": "OBR",
+        "name": "O'Brien & Co",
+        "quantity": "2.000000",
+        "price": "61.0000",
+        "total": "122.00"
+      }
+    }
+  ]
+}

@@ -229,7 +229,7 @@ test('unsaved comma settings are honored without saving the configuration', asyn
   await page.getByText('Configuration', { exact: true }).click();
   await page.getByLabel('Thousands separator', { exact: true }).selectOption('');
   await page.getByLabel('Decimal separator', { exact: true }).selectOption('.');
-  await page.getByLabel('Delimiter', { exact: true }).selectOption(',');
+  await page.getByLabel('Delimiter', { exact: true }).fill(',');
   await expect(page.getByText('Unsaved changes', { exact: true })).toBeVisible();
   const dialog = await openExport(page);
   await dialog.getByRole('button', { name: 'Save…', exact: true }).click();
@@ -248,7 +248,7 @@ test('invalid on-screen separator settings block export instead of opening the p
   await installPicker(page);
   await openImport(page);
   await page.getByText('Configuration', { exact: true }).click();
-  await page.getByLabel('Delimiter', { exact: true }).selectOption(',');
+  await page.getByLabel('Delimiter', { exact: true }).fill(',');
   const dialog = await openExport(page);
   await expect(dialog.getByRole('alert')).toContainText('Delimiter');
   await expect(dialog.getByRole('button', { name: 'Save…', exact: true })).toBeDisabled();

@@ -458,3 +458,37 @@ func TestCSVExportGoldenHarness(t *testing.T) {
 		}
 	})
 }
+
+// TestCSVExportSkipLinesHazard pins the parser behaviour behind the export pop-up's
+// warning for Skip leading lines > 0: the export writes no leading lines, so importing
+// it with the same settings discards its first physical lines (here the header).
+func TestCSVExportSkipLinesHazard(t *testing.T) {
+	cases, _ := goldenCases(csvExportGoldenDir)
+	if len(cases) == 0 {
+		t.Fatal("no golden cases")
+	}
+	data, err := os.ReadFile(filepath.Join(csvExportGoldenDir, cases[0]+".csv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(csvExportGoldenDir, cases[0]+".settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err := DecodeCSVSettings(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !settings.HeaderRow {
+		t.Skipf("%s has no header row", cases[0])
+	}
+	_, clean, err := ParseCSV(data, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.SkipLines = 1
+	_, skipped, err := ParseCSV(data, settings)
+	if err == nil && len(skipped) == len(clean) {
+		t.Fatalf("Skip lines = 1 did not lose anything; the export warning would be wrong (%d rows)", len(clean))
+	}
+}

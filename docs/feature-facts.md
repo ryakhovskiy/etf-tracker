@@ -205,7 +205,11 @@ button next to "Choose file". The file is built entirely in the browser
 - **Settings:** the on-screen import settings, saved or not (invalid settings block the
   export). Delimiter, quote character, decimal separator and date format apply as set;
   header row Yes writes a header line, No none. Skip leading lines, Strip € and the
-  thousands separator have no effect: numbers carry no € and no thousands separator.
+  thousands separator have no effect on the file: numbers carry no € and no thousands
+  separator, and no padding lines are written for Skip leading lines. Because the import
+  skips that many lines from the top of a file, re-importing an export with Skip leading
+  lines above 0 would drop its header and first rows, so the pop-up shows a non-blocking
+  hint to set Skip leading lines to 0 before re-importing.
   Encoding Auto and UTF-8 write UTF-8 **with BOM**; Windows-1252 writes Windows-1252
   without BOM. Lines end in CRLF.
 - **Columns:** unmapped fields are left out. Header-mapped fields follow the fixed order
@@ -237,7 +241,8 @@ button next to "Choose file". The file is built entirely in the browser
   never touches the import draft or its dirty guard.
 - **Round trip (acceptance criterion):** exporting and importing with the same settings into
   an empty portfolio recreates the same lines (date, instrument, units, price, EUR total);
-  importing into the same portfolio flags every row `DUPLICATE`. The EUR total is only
+  importing into the same portfolio flags every row `DUPLICATE`. Both need Skip leading
+  lines at 0 for the re-import (see Settings). The EUR total is only
   preserved when **Total** is mapped: with it unmapped the file has no total column and the
   import recomputes units × price, which can differ from an independently stored amount
   (for example a broker total). The duplicate key does not include the total. Known and accepted:
@@ -256,7 +261,9 @@ button next to "Choose file". The file is built entirely in the browser
   must resolve to the expected instrument, a title without ISIN must come back as the
   parser's error row, and after seeding the lines every `OK` row must be `DUPLICATE`. It
   fails on an empty directory or a missing or orphaned file. `TestCSVExportGoldenHarness`
-  proves the check detects drift. Case constraints: dates from 1990-01-01 through today,
+  proves the check detects drift, and `TestCSVExportSkipLinesHazard` pins the parser
+  behaviour behind the Skip leading lines hint (an export parsed with Skip leading lines = 1
+  loses its header row). Case constraints: dates from 1990-01-01 through today,
   numbers above 0 and at most 1,000,000, settings valid for `CSVSettings.Validate` (so no
   case without ISIN or WKN mapping), no two identical date/instrument/units/price lines.
   Commit the files byte-exact: `.gitattributes` marks the directory `-text`.

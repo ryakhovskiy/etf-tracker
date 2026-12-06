@@ -55,7 +55,7 @@ or live-provider availability. Code and tests take precedence over historical sp
 - Backend: Go 1.27.3 build stage, `CGO_ENABLED=0`, stripped binary with trimmed
   paths; Alpine runtime with CA roots and Go timezone data. Goose migrations and
   mock fixtures are embedded. Runs as UID/GID `10001:10001`.
-- Frontend: Node 22 Alpine build/runtime, `npm ci`, Next.js standalone output,
+- Frontend: Node 26 Alpine build/runtime, `npm ci`, Next.js standalone output,
   compiled static assets and `public` assets; runs as user `node`. Final images
   exclude source trees, local `.env` files and the full development dependencies.
 - Both services join the dedicated **`holdings-network`** bridge. Frontend

@@ -6,7 +6,7 @@ See [Implemented feature facts](docs/feature-facts.md) for the concise agent ref
 
 ## Setup
 
-Requires Go 1.27.3 or newer and Node.js 22.18 or newer (including native TypeScript support for the frontend tests).
+Requires Go 1.27.3 or newer and Node.js 26.12 or newer (including native TypeScript support for the frontend tests).
 
 1. Create OAuth credentials in Google Cloud Console. Add `http://localhost:8080/auth/google/callback` as an authorized redirect URI.
 2. Copy `.env.example` to `.env` and fill in the Google credentials.

@@ -3,7 +3,7 @@ Holdings is a private stock/ETF portfolio tracker: a Go API (`backend/`) with SQ
 
 ## Commands
 
-Requires Go ≥ 1.27.3 and Node ≥ 22.18. Copy `.env.example` to `.env` at the repo root; the backend loads `.env` or `../.env`.
+Requires Go ≥ 1.27.3 and Node ≥ 26.12. Copy `.env.example` to `.env` at the repo root; the backend loads `.env` or `../.env`.
 
 Backend (run from `backend/`):
 ```sh

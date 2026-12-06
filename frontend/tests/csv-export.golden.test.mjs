@@ -54,7 +54,8 @@ function transactions(...entries) {
   return entries.map(([date, ...lines], n) => ({
     id: n + 1,
     date,
-    lines: lines.map(([key, quantity, price]) => ({ key, quantity, price, amount: money(quantity, price) })),
+    // an optional fourth entry is a stored amount that differs from quantity * price
+    lines: lines.map(([key, quantity, price, amount]) => ({ key, quantity, price, amount: amount ?? money(quantity, price) })),
   }));
 }
 /** The API's view: newest transaction first, the lines of a transaction in their stored order. */
@@ -144,6 +145,15 @@ const cases = [
     settings: settingsWith({ mapping: mapping({ isin: 'ISIN', ticker: 'Symbol', name: 'Name', quantity: 'Amount', price: 'Open Price', date: 'Date' }) }),
     txs: base,
   },
+  {
+    // The Total column is the STORED amount, never quantity * price recomputed (differences within the importer tolerance).
+    name: '16-total-differs-from-product', settings: defaultSettings(),
+    txs: transactions(
+      ['2024-02-20', ['eunl', '7.792770', '32.0800', '250.00'], ['sap', '2.000000', '110.5000', '221.04']],
+      ['2024-07-15', ['vwce', '10.000000', '99.9900', '1000.40']],
+    ),
+  },
+
 ];
 
 // ---- generation ------------------------------------------------------------------------------------------------

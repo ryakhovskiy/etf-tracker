@@ -18,6 +18,7 @@ You own server-side logic, the API, and the database layer.
 - Always use parameterized queries. Validate all input. Never log secrets.
 - Make behavior testable: depend on interfaces at boundaries so QA can mock or swap them.
 - When you change the API, state the change clearly in your report so the lead can inform the frontend.
+- Work with the Go modules already in `go.mod` and the standard library. Linters are the ones already installed. See "Environment and safety" in `_common.md`.
 
 ## Out of scope
 

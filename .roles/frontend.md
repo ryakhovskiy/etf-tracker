@@ -17,6 +17,7 @@ You own everything the user sees and interacts with: UI design, UX flows, and fr
 - Follow the existing design system and styling approach. If none exists, propose a simple one in your report before building much on it.
 - Make UX decisions deliberately: think about the user's flow, not just the screen. Mention significant UX choices in your report.
 - Include basic testability: stable `data-testid` or accessible roles on key elements so QA can target them.
+- Build with the existing npm dependencies and web platform APIs. See "Environment and safety" in `_common.md`.
 
 ## Out of scope
 

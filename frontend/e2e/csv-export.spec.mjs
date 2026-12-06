@@ -197,7 +197,16 @@ test('the tab bar and popup fit the viewport and phone date fields fill their ro
   const tab = tabs.getByRole('link', { name: 'Import/Export', exact: true });
   await expect(tab).toHaveAttribute('href', '/portfolios/1/import');
   await expect(tab).toHaveAttribute('aria-current', 'page');
-  await expect(tab.locator('.tab-label')).toHaveAttribute('data-short', 'CSV');
+  const caption = tab.locator('.tab-label');
+  await expect(caption).toHaveAttribute('data-short', 'CSV');
+  await expect(caption).toBeVisible();
+  const paintedCaption = await caption.evaluate(element => {
+    const text = getComputedStyle(element);
+    const short = getComputedStyle(element, '::after');
+    return parseFloat(text.fontSize) > 0 ? element.textContent
+      : parseFloat(short.fontSize) > 0 ? short.content.replace(/^["']|["']$/g, '') : '';
+  });
+  expect(paintedCaption).toBe(page.viewportSize().width <= 640 ? 'CSV' : 'Import/Export');
   expect(await tabs.evaluate(element => element.scrollWidth <= element.clientWidth + 1), 'Portfolio tabs fit without horizontal scrolling').toBe(true);
   await assertNoOverflow(page, 'CSV tab before opening export');
   const dialog = await openExport(page);

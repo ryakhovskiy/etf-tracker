@@ -218,8 +218,11 @@ button next to "Choose file". The file is built entirely in the browser
   re-imported by **ISIN**. Rows without an ISIN are still exported and the pop-up warns
   "N rows have no ISIN and can't be re-imported."; if ISIN is not mapped at all it warns
   "ISIN isn't mapped, so this file can't be re-imported with these settings." A third
-  warning appears when two header-mapped columns share one header name (the parser rejects
-  that as an ambiguous header). All warnings are non-blocking.
+  warning appears when a header-mapped column's name equals the field label that an
+  index-mapped column gets in the header line (for example Symbol mapped by header "Name"
+  plus Name mapped by index): the parser rejects such a file as an ambiguous header. Two
+  header mappings with the same name cannot occur, as the settings check blocks them. All
+  warnings are non-blocking.
 - **Values:** exact decimal strings (no floats) with trailing zeros trimmed (`1,5`, `100`).
   Order is oldest first, one row per line, the lines of a transaction together in stored
   order. A value is quoted when it holds the delimiter, the quote character, CR/LF or

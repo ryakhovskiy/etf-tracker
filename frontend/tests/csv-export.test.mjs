@@ -14,6 +14,11 @@ test('german defaults: header line, fixed column order, CRLF, trimmed decimals, 
   assert.ok(!text([line()]).includes('WKN'));
 });
 
+test('Total is the stored amount, not quantity times price', () => {
+  assert.ok(text([line({ quantity: '7.792770', price: '32.0800', amount: '250.00' })]).endsWith(';7,79277;32,08;02.03.2024;250\r\n'));
+  assert.ok(text([line({ quantity: '2.000000', price: '110.5000', amount: '221.04' })]).endsWith(';2;110,5;02.03.2024;221,04\r\n'));
+});
+
 test('headerRow No writes no header line', () => {
   const s = settings({ headerRow: false, mapping: mapping({ isin: 1, quantity: 2, price: 3, date: 4 }) });
   assert.equal(text([line()], s), 'IE00B4X9L533;1,5;100;02.03.2024\r\n');
@@ -117,24 +122,22 @@ test('UTF-8 (and Auto) is written with a BOM, Windows-1252 without', () => {
   assert.deepEqual([...encodeCSV('Größe €', 'windows-1252')], [0x47, 0x72, 0xf6, 0xdf, 0x65, 0x20, 0x80]);
 });
 
-test('Windows-1252 table: all 256 bytes round-trip through the WHATWG decoder, undefined bytes are refused', () => {
-  const undefinedBytes = new Set([0x81, 0x8d, 0x8f, 0x90, 0x9d]);
+test('Windows-1252 table: all 256 bytes round-trip through the WHATWG decoder, including 0x80-0x9F and the five C1 bytes', () => {
   const decoder = new TextDecoder('windows-1252');
   for (let byte = 0; byte < 256; byte++) {
     const char = decoder.decode(Uint8Array.of(byte));
-    if (undefinedBytes.has(byte)) {
-      // WHATWG maps these to C1 controls; the export refuses them instead of writing control characters.
-      assert.equal(unmappableCharacter(char), char, `0x${byte.toString(16)}`);
-      assert.throws(() => encodeCSV(char, 'windows-1252'));
-      continue;
-    }
-    assert.deepEqual([...encodeCSV(char, 'windows-1252')], [byte], `0x${byte.toString(16)} ${char}`);
+    assert.equal(unmappableCharacter(char), '', `0x${byte.toString(16)}`);
+    assert.deepEqual([...encodeCSV(char, 'windows-1252')], [byte], `0x${byte.toString(16)} ${JSON.stringify(char)}`);
   }
+  // the bytes Microsoft leaves undefined are the C1 controls of the same value (as in the backend decoder)
+  for (const byte of [0x81, 0x8d, 0x8f, 0x90, 0x9d]) assert.deepEqual([...encodeCSV(String.fromCharCode(byte), 'windows-1252')], [byte]);
   assert.deepEqual([...encodeCSV('€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ', 'windows-1252')], [0x80, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a, 0x8b, 0x8c, 0x8e, 0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0x9b, 0x9c, 0x9e, 0x9f]);
   assert.equal(unmappableCharacter('abc ü'), '');
   assert.equal(unmappableCharacter('ab→c'), '→');
   assert.equal(unmappableCharacter('x😀'), '😀');
   assert.equal(unmappableCharacter('Ł'), 'Ł');
+  assert.equal(unmappableCharacter('\u0100'), '\u0100', 'U+0100 is the first code point above the table');
+  assert.throws(() => encodeCSV('Ł', 'windows-1252'), /can't be written in Windows-1252/);
 });
 
 test('a character Windows-1252 cannot write stops the export and names the row', () => {
@@ -154,6 +157,10 @@ test('settings are validated like the backend: invalid settings block the export
   assert.ok(problems({ encoding: 'latin1' })[0].startsWith('Encoding'));
   for (const delimiter of ['', ';;', '\n', '\r', '\0', '�']) assert.ok(problems({ delimiter }).some(p => p.startsWith('Delimiter')), JSON.stringify(delimiter));
   assert.deepEqual(problems({ delimiter: '😀' }), []);
+  assert.deepEqual(problems({ delimiter: '§', encoding: 'windows-1252' }), [], 'a delimiter inside Windows-1252 is fine');
+  const emoji = buildCSV([line()], settings({ delimiter: '😀', encoding: 'windows-1252' }));
+  assert.equal(emoji.text, '');
+  assert.equal(emoji.error, `Delimiter: "😀" can't be written in Windows-1252.`, 'reported up front, not when Save is clicked');
   assert.ok(problems({ delimiter: ',' }).some(p => p.startsWith('Delimiter')), 'delimiter equals the decimal separator');
   assert.ok(problems({ delimiter: '.' }).some(p => p.startsWith('Delimiter')), 'delimiter equals the thousands separator');
   assert.ok(problems({ delimiter: '"' }).some(p => p.startsWith('Delimiter')), 'delimiter equals the quote character');

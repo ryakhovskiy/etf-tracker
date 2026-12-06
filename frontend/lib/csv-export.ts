@@ -46,6 +46,7 @@ export function exportSettingsProblems(s: CSVSettings): string[] {
   const problems: string[] = [];
   if (!["auto", "utf-8", "windows-1252"].includes(s.encoding)) problems.push("Encoding: choose Auto, UTF-8 or Windows-1252.");
   if (characters(s.delimiter) !== 1 || /[\r\n\0]/.test(s.delimiter) || s.delimiter === "�") problems.push("Delimiter: choose one delimiter character.");
+  if (s.encoding === "windows-1252" && characters(s.delimiter) === 1 && unmappableCharacter(s.delimiter)) problems.push(`Delimiter: "${s.delimiter}" can't be written in Windows-1252.`);
   if (!['"', "'", ""].includes(s.quoteChar)) problems.push("Quote character: invalid.");
   if (!Number.isInteger(s.skipLines) || s.skipLines < 0 || s.skipLines > 20) problems.push("Skip leading lines: choose 0–20 lines.");
   if (![",", "."].includes(s.decimalSeparator)) problems.push("Decimal separator: choose comma or dot.");
@@ -198,12 +199,13 @@ export function buildCSV(rows: ExportLine[], settings: CSVSettings): BuiltCSV {
   return { text: lines.map(line => line + "\r\n").join(""), warnings };
 }
 
-// Windows-1252, bytes 0x80-0x9F. The five undefined bytes (0x81 0x8D 0x8F 0x90 0x9D) stay unmappable.
-const cp1252High = [0x20ac, -1, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, -1, 0x017d, -1, -1, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, -1, 0x017e, 0x0178];
+// Windows-1252 bytes 0x80-0x9F. The five bytes Microsoft leaves undefined (0x81 0x8D 0x8F 0x90 0x9D) map to the
+// C1 control code points of the same value, exactly like the WHATWG decoder and the backend's import decoder,
+// so all 256 bytes round-trip.
+const cp1252High = [0x20ac, 0x81, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0x8d, 0x017d, 0x8f, 0x90, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0x9d, 0x017e, 0x0178];
 const cp1252 = new Map<number, number>();
 for (let byte = 0; byte < 256; byte++) {
-  const code = byte >= 0x80 && byte <= 0x9f ? cp1252High[byte - 0x80] : byte;
-  if (code >= 0) cp1252.set(code, byte);
+  cp1252.set(byte >= 0x80 && byte <= 0x9f ? cp1252High[byte - 0x80] : byte, byte);
 }
 
 /** The first character Windows-1252 can't represent, or `""` when all of them can be written. */

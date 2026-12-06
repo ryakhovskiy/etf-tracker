@@ -217,8 +217,9 @@ button next to "Choose file". The file is built entirely in the browser
   an empty column with an empty header cell so other positions keep their places. Titles are
   re-imported by **ISIN**. Rows without an ISIN are still exported and the pop-up warns
   "N rows have no ISIN and can't be re-imported."; if ISIN is not mapped at all it warns
-  "ISIN isn't mapped, so this file can't be re-imported with these settings." Both warnings
-  are non-blocking.
+  "ISIN isn't mapped, so this file can't be re-imported with these settings." A third
+  warning appears when two header-mapped columns share one header name (the parser rejects
+  that as an ambiguous header). All warnings are non-blocking.
 - **Values:** exact decimal strings (no floats) with trailing zeros trimmed (`1,5`, `100`).
   Order is oldest first, one row per line, the lines of a transaction together in stored
   order. A value is quoted when it holds the delimiter, the quote character, CR/LF or

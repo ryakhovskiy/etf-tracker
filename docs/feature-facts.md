@@ -237,7 +237,10 @@ button next to "Choose file". The file is built entirely in the browser
   never touches the import draft or its dirty guard.
 - **Round trip (acceptance criterion):** exporting and importing with the same settings into
   an empty portfolio recreates the same lines (date, instrument, units, price, EUR total);
-  importing into the same portfolio flags every row `DUPLICATE`. Known and accepted:
+  importing into the same portfolio flags every row `DUPLICATE`. The EUR total is only
+  preserved when **Total** is mapped: with it unmapped the file has no total column and the
+  import recomputes units × price, which can differ from an independently stored amount
+  (for example a broker total). The duplicate key does not include the total. Known and accepted:
   transactions on the same date merge into one on re-import, because the import groups by
   date. The importer's duplicate key is date, instrument, units and price, so two lines that
   are identical in all four are flagged `DUPLICATE` against each other, also on a first import.

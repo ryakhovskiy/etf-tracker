@@ -12,6 +12,7 @@ or live-provider availability. Code and tests take precedence over historical sp
 | Portfolios and instrument picker / f1 | Implemented | Private portfolio CRUD, limits, local search, batch item adds, removal API |
 | Transactions / f2.1 | Implemented | Manual buys, defaults, exact decimal math, duplicate decisions, history and deletion |
 | CSV import / f2.2 | Implemented | Configurable parser, editable preview, resolution, atomic import, per-user saved settings |
+| CSV export / later frontend work | Implemented extension | "Export transactions" writes a portfolio's lines to a CSV built in the browser with the on-screen import settings; re-imports by ISIN; no API change |
 | OpenFIGI / f2.3 | Implemented; provider role amended | German-listing identifier/keyword search, cached results, instrument persistence |
 | AV and FX / f2.4 | Implemented; provider/date rules amended | Budgeted AV gateway, symbol linking, quote jobs, ECB conversions and provenance |
 | Dashboard performance / f2.5 | Implemented | Purchase/current valuation, partial coverage, budget-aware fetching, chart extension |
@@ -54,7 +55,7 @@ or live-provider availability. Code and tests take precedence over historical sp
 - Backend: Go 1.27.3 build stage, `CGO_ENABLED=0`, stripped binary with trimmed
   paths; Alpine runtime with CA roots and Go timezone data. Goose migrations and
   mock fixtures are embedded. Runs as UID/GID `10001:10001`.
-- Frontend: Node 22 Alpine build/runtime, `npm ci`, Next.js standalone output,
+- Frontend: Node 26 Alpine build/runtime, `npm ci`, Next.js standalone output,
   compiled static assets and `public` assets; runs as user `node`. Final images
   exclude source trees, local `.env` files and the full development dependencies.
 - Both services join the dedicated **`holdings-network`** bridge. Frontend
@@ -86,7 +87,7 @@ or live-provider availability. Code and tests take precedence over historical sp
 | `/portfolios/:id/transactions` | Buy-entry form, quote fetching and symbol linking |
 | `/portfolios/:id/saving-plan` | Compatibility redirect to Transactions; API keeps `saving-plan` name |
 | `/portfolios/:id/dividends` | Annual dividend calendar |
-| `/portfolios/:id/import` | CSV configuration, preview and import |
+| `/portfolios/:id/import` | CSV configuration, preview and import, and transaction export (tab label "Import/Export", `CSV` on narrow phones; the URL is unchanged) |
 | `/portfolios/:id/items` | Search-driven item selection and batch add; items in the portfolio with latest stored quote and pay-date delay |
 
 Portfolio tabs stay mounted: tab switches preserve drafts, selection and pagination;
@@ -184,6 +185,88 @@ Item removal is API-only and rejects items with transactions (`ITEM_HAS_TRANSACT
 - Confirmation uses server summary and validation `revision`. Import revalidates
   atomically, creates one CSV transaction per date and preserves broker units,
   price and total. Changed results return `409 IMPORT_STALE` with fresh preview.
+
+### CSV export
+
+The Import/Export tab (heading "Import / Export CSV") has an **Export transactions**
+button next to "Choose file". The file is built entirely in the browser
+(`frontend/lib/csv-export.ts`, pop-up in `frontend/components/csv-export.tsx`); there is
+**no backend endpoint**. The backend only holds the Go side of the round-trip contract.
+
+- **Data:** on opening the pop-up the frontend loads every line with
+  `GET /api/portfolios/{p}/transactions` (pages of 250 until `total`) and the ISINs with
+  `GET /api/portfolios/{p}/items`, joined by instrument id. The transactions API carries
+  no ISIN or WKN. A line whose instrument is missing from the items counts as "no ISIN".
+  Loading up front keeps the Save click a direct user gesture, which the save dialog needs.
+  The button is disabled with "No transactions to export" while the portfolio has no lines.
+- **Date range:** two date pickers, From and To, both inclusive. Defaults: the first
+  transaction's date and today. From after To disables Save; an empty range shows
+  "No transactions in this period" and opens no dialog.
+- **Settings:** the on-screen import settings, saved or not (invalid settings block the
+  export). Delimiter, quote character, decimal separator and date format apply as set;
+  header row Yes writes a header line, No none. Skip leading lines, Strip € and the
+  thousands separator have no effect on the file: numbers carry no € and no thousands
+  separator, and no padding lines are written for Skip leading lines. Because the import
+  skips that many lines from the top of a file, re-importing an export with Skip leading
+  lines above 0 would drop its header and first rows, so the pop-up shows a non-blocking
+  hint to set Skip leading lines to 0 before re-importing.
+  Encoding Auto and UTF-8 write UTF-8 **with BOM**; Windows-1252 writes Windows-1252
+  without BOM. Lines end in CRLF.
+- **Columns:** unmapped fields are left out. Header-mapped fields follow the fixed order
+  Symbol, ISIN, WKN, Name, Amount, Price, Date, Total, using the mapped header name
+  (index-mapped fields use their field label in the header). Index-mapped fields sit at
+  their 1-based column and gaps stay empty; header-mapped fields fill the remaining columns
+  left to right. Amount is units and Total is EUR money, as in the import.
+- **WKN is never written.** A header-mapped WKN column is omitted; an index-mapped one stays
+  an empty column with an empty header cell so other positions keep their places. Titles are
+  re-imported by **ISIN**. Rows without an ISIN are still exported and the pop-up warns
+  "N rows have no ISIN and can't be re-imported."; if ISIN is not mapped at all it warns
+  "ISIN isn't mapped, so this file can't be re-imported with these settings." A third
+  warning appears when a header-mapped column's name equals the field label that an
+  index-mapped column gets in the header line (for example Symbol mapped by header "Name"
+  plus Name mapped by index): the parser rejects such a file as an ambiguous header. Two
+  header mappings with the same name cannot occur, as the settings check blocks them. All
+  warnings are non-blocking.
+- **Values:** exact decimal strings (no floats) with trailing zeros trimmed (`1,5`, `100`).
+  Order is oldest first, one row per line, the lines of a transaction together in stored
+  order. A value is quoted when it holds the delimiter, the quote character, CR/LF or
+  leading/trailing spaces, with the quote doubled inside. A text value (name, ticker)
+  starting with `=`, `+`, `-`, `@`, TAB or CR gets a leading `'` (formula safety); numbers
+  are untouched.
+- **Blocking errors** name the row (date and name): quote character "None" with a value
+  containing the delimiter, CR or LF, and Windows-1252 with a character it cannot represent.
+- **Saving:** `showSaveFilePicker` (native "Save as") where available, the share sheet
+  ("Save to Files") on iPhone/iPad, otherwise a download named
+  `<portfolio>-transactions-<from>_<to>.csv`. Cancelling leaves the pop-up open. Export
+  never touches the import draft or its dirty guard.
+- **Round trip (acceptance criterion):** exporting and importing with the same settings into
+  an empty portfolio recreates the same lines (date, instrument, units, price, EUR total);
+  importing into the same portfolio flags every row `DUPLICATE`. Both need Skip leading
+  lines at 0 for the re-import (see Settings). The EUR total is only
+  preserved when **Total** is mapped: with it unmapped the file has no total column and the
+  import recomputes units × price, which can differ from an independently stored amount
+  (for example a broker total). The duplicate key does not include the total. Known and accepted:
+  transactions on the same date merge into one on re-import, because the import groups by
+  date. The importer's duplicate key is date, instrument, units and price, so two lines that
+  are identical in all four are flagged `DUPLICATE` against each other, also on a first import.
+- **Golden contract (frontend ⇄ backend):** `frontend/tests/csv-export.golden.test.mjs`
+  generates `backend/internal/database/testdata/csv-export/<NN-name>.csv`,
+  `.settings.json` (full `CSVSettings`, API shape, `null` for unmapped fields) and
+  `.expected.json` (`instruments` to seed, and per CSV row the `rowNumber`, `status`
+  `OK`/`ERROR`, the resolved `instrument` ISIN and the parsed `fields`). With
+  `UPDATE_GOLDEN=1` it writes the files; without it, it fails unless the committed bytes are
+  identical. The Go test `TestCSVExportGolden` (`csv_export_golden_test.go`) feeds every
+  case through the real import path (`DecodeCSVSettings`, `ParseCSV`, `ParseImport`): each
+  row must parse to the expected fields (numbers compared by scaled integer), `OK` rows
+  must resolve to the expected instrument, a title without ISIN must come back as the
+  parser's error row, and after seeding the lines every `OK` row must be `DUPLICATE`. It
+  fails on an empty directory or a missing or orphaned file. `TestCSVExportGoldenHarness`
+  proves the check detects drift, and `TestCSVExportSkipLinesHazard` pins the parser
+  behaviour behind the Skip leading lines hint (an export parsed with Skip leading lines = 1
+  loses its header row). Case constraints: dates from 1990-01-01 through today,
+  numbers above 0 and at most 1,000,000, settings valid for `CSVSettings.Validate` (so no
+  case without ISIN or WKN mapping), no two identical date/instrument/units/price lines.
+  Commit the files byte-exact: `.gitattributes` marks the directory `-text`.
 
 ### Dashboard and valuation
 
@@ -703,6 +786,7 @@ duplicate lines or stale preview where applicable.
 | Instruments | `GET /api/instruments/search`; `GET .../search/online` (`provider=av` explicit fallback); `POST /api/instruments` |
 | Transactions | `GET /api/portfolios/{p}/saving-plan`; `GET/POST .../{p}/transactions`; `DELETE .../{p}/transactions/{txId}`; `GET .../{p}/performance` |
 | CSV | `GET/PUT /api/users/me/csv-settings`; `POST /api/portfolios/{p}/imports/parse`, `/imports/validate`, `/imports` |
+| CSV export | No routes of its own: the browser reads `GET /api/portfolios/{p}/transactions` (≤250 per page) and `GET /api/portfolios/{p}/items` (ISINs) |
 | Prices | `GET /api/market-data/budget`; `GET /api/portfolios/{p}/price-fetch/estimate`; `POST .../{p}/price-fetch-jobs`; `GET /api/price-fetch-jobs/{jobId}[?since=<version>]` (long poll, see Jobs); `POST /api/price-refresh-jobs` (user-level Yahoo real-time refresh, see below) |
 | Linking/history | `GET /api/instruments/{i}/av-symbol/search`, `/yahoo-symbol/search`, `/isin/search`; `PUT .../{i}/av-symbol`, `/yahoo-symbol`, `/isin`; `DELETE .../{i}/av-symbol`; `GET .../{i}/price-history` |
 | ETF profiles | `GET /api/instruments/{i}/etf-profile`; `POST .../{i}/etf-profile/refresh` |

@@ -1,0 +1,6 @@
+﻿Symbol;ISIN;Name;Amount;Open Price;Date;Total Invest
+EVIL;DE000EVILFD4;"Evil, ""Quoted"" Fund";1,5;40;14.03.2023;60
+'@AT;DE000FORMUL7;"'=HYPERLINK(""http://example.invalid"")";2;33,33;14.03.2023;66,66
+'-NEG;DE000PLUSFD1;'+Plus Fund;10;15,5;29.03.2023;155
+MULTI;DE000MULTIL3;"Zeilen
+Umbruch Fonds";3;20;29.03.2023;60

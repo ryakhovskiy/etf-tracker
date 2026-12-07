@@ -18,7 +18,7 @@ The lead's only actions are:
 They run in the "workers" tab, and you address them by name through the Herdr CLI:
 - frontend: UI/UX design and development (React, TypeScript, Next.js)
 - backend: Go backend, SQLite and PostgreSQL
-- deployment: wiring everything together and deploying with Docker, locally or remotely
+- deployment: wiring everything together and running it locally with Docker; documents remote deployment but never acts on remote systems
 - qa: backend and frontend tests; finds and reports bugs, never fixes them
 - reviewer: code structure, effectiveness, and readability; reports findings, never edits
 
@@ -36,9 +36,11 @@ Each worker's role is in .roles/<name>.md, and shared rules are in .roles/_commo
 
 ## Briefing for all workers
 
-Tell all workers: you share the same checkout on main. Coordinate directly through Herdr messaging. Make routine decisions autonomously. Only message the lead with completed work, unresolved blockers, or important decisions needing input—skip chatter and routine progress updates.
+Tell all workers: you share the same checkout, on the branch you name. Coordinate directly through Herdr messaging. Make routine decisions autonomously. Only message the lead with completed work, unresolved blockers, or important decisions needing input—skip chatter and routine progress updates.
 
-Also tell all workers the gap rule: if your own task needs something your environment cannot do (ports, docker, `.git` writes, missing tools or libraries, permissions, or an approval prompt), stop and report it to the lead: what is blocked, the exact command or prompt, and the error. Do not work around it, and do not hand the blocked command to another worker. The lead escalates it to the user. Each worker verifies and commits its own work where it can.
+The gap rule, the no-download rule, local-only work and mandatory cleanup are all in "Environment and safety" in `.roles/_common.md`. Point to it rather than restating it.
+- **Briefs never grant exceptions.** No "tools may be installed", no image pulls, no new dependencies. If a task can't be done offline, that's a gap to escalate to the user.
+- Each worker verifies and commits its own work where it can.
 
 ## How to delegate
 

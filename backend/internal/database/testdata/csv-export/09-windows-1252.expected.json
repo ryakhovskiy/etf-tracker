@@ -1,0 +1,60 @@
+{
+  "instruments": [
+    {
+      "ticker": "SAP",
+      "name": "SAP SE",
+      "isin": "DE0007164600",
+      "type": "STOCK"
+    },
+    {
+      "ticker": "MUE",
+      "name": "Müller Größe €-Fonds ’Spezial’",
+      "isin": "DE000MUELLE4",
+      "type": "ETF"
+    }
+  ],
+  "rows": [
+    {
+      "rowNumber": 2,
+      "status": "OK",
+      "instrument": "DE000MUELLE4",
+      "fields": {
+        "date": "2023-04-19",
+        "isin": "DE000MUELLE4",
+        "ticker": "MUE",
+        "name": "Müller Größe €-Fonds ’Spezial’",
+        "quantity": "5.000000",
+        "price": "25.5000",
+        "total": "127.50"
+      }
+    },
+    {
+      "rowNumber": 3,
+      "status": "OK",
+      "instrument": "DE0007164600",
+      "fields": {
+        "date": "2023-04-19",
+        "isin": "DE0007164600",
+        "ticker": "SAP",
+        "name": "SAP SE",
+        "quantity": "1.000000",
+        "price": "100.0000",
+        "total": "100.00"
+      }
+    },
+    {
+      "rowNumber": 4,
+      "status": "OK",
+      "instrument": "DE000MUELLE4",
+      "fields": {
+        "date": "2023-08-25",
+        "isin": "DE000MUELLE4",
+        "ticker": "MUE",
+        "name": "Müller Größe €-Fonds ’Spezial’",
+        "quantity": "2.500000",
+        "price": "27.0000",
+        "total": "67.50"
+      }
+    }
+  ]
+}

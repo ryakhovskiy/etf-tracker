@@ -1,0 +1,2 @@
+# The CSV export golden files are byte-exact (BOM, CRLF, Windows-1252): git must never rewrite them.
+backend/internal/database/testdata/csv-export/* -text

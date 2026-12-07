@@ -6,7 +6,7 @@ See [Implemented feature facts](docs/feature-facts.md) for the concise agent ref
 
 ## Setup
 
-Requires Go 1.27.3 or newer and Node.js 22.18 or newer (including native TypeScript support for the frontend tests).
+Requires Go 1.27.3 or newer and Node.js 26.12 or newer (including native TypeScript support for the frontend tests).
 
 1. Create OAuth credentials in Google Cloud Console. Add `http://localhost:8080/auth/google/callback` as an authorized redirect URI.
 2. Copy `.env.example` to `.env` and fill in the Google credentials.
@@ -170,7 +170,7 @@ It should run the restart script, return success, and close without a shell or p
 
 [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) checks every pull request to `main` and every push to `main`. After a push passes **Backend checks**, **Frontend checks**, and **Browser checks**, **Publish and deploy** publishes both `linux/amd64` images to Docker Hub as `latest`, connects to the server over SSH, and verifies the public service-worker build ID. Merging a PR also pushes to `main` and follows this sequence. **Run workflow** can redeploy the current `main` through the same gate.
 
-Backend checks include `go vet`, unit and race tests, golangci-lint **v2.15.0**, and gosec **v2.30.0**. Frontend checks use Node **22.22.0** for a clean install, unit tests, typecheck, and production build. Browser checks run the responsive Chromium projects on their own dev server, followed by the PWA projects on a freshly built standalone server. All checks use `CI=true` and `MARKETDATA_MODE=mock`; no market-data credentials or Google login are needed. Nothing is published or deployed until all three jobs pass.
+Backend checks include `go vet`, unit and race tests, golangci-lint **v2.15.0**, and gosec **v2.30.0**. Frontend checks use Node **26.12.0** for a clean install, unit tests, typecheck, and production build. Browser checks run the responsive Chromium projects on their own dev server, followed by the PWA projects on a freshly built standalone server. All checks use `CI=true` and `MARKETDATA_MODE=mock`; no market-data credentials or Google login are needed. Nothing is published or deployed until all three jobs pass.
 
 The following is a one-time setup. Run local commands on your own machine and server commands in an existing administrative SSH session. Replace every `<placeholder>` with your own value. The server needs Docker Engine, the Compose plugin, the existing application configuration and persistent volume, and an HTTPS public site forwarding to the frontend. GitHub-hosted runners must be able to reach the SSH host and port from the internet; a private LAN address alone will not work.
 

@@ -127,6 +127,10 @@ test('Enter bypasses the pending auto timer and a new online row is created befo
     expect(requests(fixture, '/api/instruments/search/online')).toHaveLength(1);
     await rows(page).filter({ hasText: 'EMPTY' }).getByRole('gridcell').first().click();
     await expect(page).toHaveURL(/\/instruments\/3$/);
+    // The URL changes before the ticker's client effect requests its chart.
+    await expect.poll(() => requests(fixture, '/api/instruments/3/chart').length, {
+      message: 'Wait for the chart request before comparing its order with instrument creation',
+    }).toBeGreaterThan(0);
     expect(fixture.calls.filter(call => call.method === 'POST').map(call => call.path)).toEqual(['/api/instruments']);
     expect(fixture.calls.findIndex(call => call.path === '/api/instruments')).toBeLessThan(fixture.calls.findIndex(call => call.path === '/api/instruments/3/chart'));
     expect(fixture.api.ids).toEqual([]);

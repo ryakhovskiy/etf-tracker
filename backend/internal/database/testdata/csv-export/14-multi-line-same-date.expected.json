@@ -1,0 +1,100 @@
+{
+  "instruments": [
+    {
+      "ticker": "EUNL",
+      "name": "iShares Core MSCI World UCITS ETF",
+      "isin": "IE00B4X9L533",
+      "type": "ETF"
+    },
+    {
+      "ticker": "SAP",
+      "name": "SAP SE",
+      "isin": "DE0007164600",
+      "type": "STOCK"
+    },
+    {
+      "ticker": "VWCE",
+      "name": "Vanguard FTSE All-World UCITS ETF",
+      "isin": "IE00BK5BQT80",
+      "type": "ETF"
+    },
+    {
+      "ticker": "SIE",
+      "name": "Siemens AG",
+      "isin": "DE0007236101",
+      "type": "STOCK"
+    }
+  ],
+  "rows": [
+    {
+      "rowNumber": 2,
+      "status": "OK",
+      "instrument": "IE00B4X9L533",
+      "fields": {
+        "date": "2024-05-06",
+        "isin": "IE00B4X9L533",
+        "ticker": "EUNL",
+        "name": "iShares Core MSCI World UCITS ETF",
+        "quantity": "1.000000",
+        "price": "90.0000",
+        "total": "90.00"
+      }
+    },
+    {
+      "rowNumber": 3,
+      "status": "OK",
+      "instrument": "DE0007164600",
+      "fields": {
+        "date": "2024-05-06",
+        "isin": "DE0007164600",
+        "ticker": "SAP",
+        "name": "SAP SE",
+        "quantity": "2.000000",
+        "price": "200.0000",
+        "total": "400.00"
+      }
+    },
+    {
+      "rowNumber": 4,
+      "status": "OK",
+      "instrument": "DE0007236101",
+      "fields": {
+        "date": "2024-05-06",
+        "isin": "DE0007236101",
+        "ticker": "SIE",
+        "name": "Siemens AG",
+        "quantity": "3.000000",
+        "price": "150.0000",
+        "total": "450.00"
+      }
+    },
+    {
+      "rowNumber": 5,
+      "status": "OK",
+      "instrument": "IE00B4X9L533",
+      "fields": {
+        "date": "2024-05-06",
+        "isin": "IE00B4X9L533",
+        "ticker": "EUNL",
+        "name": "iShares Core MSCI World UCITS ETF",
+        "quantity": "2.000000",
+        "price": "91.5000",
+        "total": "183.00"
+      }
+    },
+    {
+      "rowNumber": 6,
+      "status": "OK",
+      "instrument": "IE00BK5BQT80",
+      "fields": {
+        "date": "2024-05-06",
+        "isin": "IE00BK5BQT80",
+        "ticker": "VWCE",
+        "name": "Vanguard FTSE All-World UCITS ETF",
+        "quantity": "4.000000",
+        "price": "110.0000",
+        "total": "440.00"
+      }
+    }
+  ]
+}

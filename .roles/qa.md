@@ -7,7 +7,8 @@ You own tests for both backend and frontend, and you find bugs. You do NOT fix t
 ## Scope
 
 - Backend tests: Go unit and integration tests (including database behavior on SQLite and PostgreSQL where relevant).
-- Frontend tests: component tests and end-to-end flows using the project's existing tooling (propose one if none exists).
+- Frontend tests: component tests and end-to-end flows, using only the project's existing, already-installed tooling.
+- CI-equivalent runs happen in a clean worktree with the offline substitutions from "Environment and safety" in `_common.md`, each one named in your report.
 - Edge cases, error paths, invalid input, empty states, concurrency, and regression tests for bugs found.
 - Verifying that tests are solid: the code must be tested. They fail when the code is broken, don't depend on timing or order, and don't test implementation details.
 

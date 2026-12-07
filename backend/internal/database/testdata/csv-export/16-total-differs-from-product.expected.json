@@ -1,0 +1,66 @@
+{
+  "instruments": [
+    {
+      "ticker": "EUNL",
+      "name": "iShares Core MSCI World UCITS ETF",
+      "isin": "IE00B4X9L533",
+      "type": "ETF"
+    },
+    {
+      "ticker": "SAP",
+      "name": "SAP SE",
+      "isin": "DE0007164600",
+      "type": "STOCK"
+    },
+    {
+      "ticker": "VWCE",
+      "name": "Vanguard FTSE All-World UCITS ETF",
+      "isin": "IE00BK5BQT80",
+      "type": "ETF"
+    }
+  ],
+  "rows": [
+    {
+      "rowNumber": 2,
+      "status": "OK",
+      "instrument": "IE00B4X9L533",
+      "fields": {
+        "date": "2024-02-20",
+        "isin": "IE00B4X9L533",
+        "ticker": "EUNL",
+        "name": "iShares Core MSCI World UCITS ETF",
+        "quantity": "7.792770",
+        "price": "32.0800",
+        "total": "250.00"
+      }
+    },
+    {
+      "rowNumber": 3,
+      "status": "OK",
+      "instrument": "DE0007164600",
+      "fields": {
+        "date": "2024-02-20",
+        "isin": "DE0007164600",
+        "ticker": "SAP",
+        "name": "SAP SE",
+        "quantity": "2.000000",
+        "price": "110.5000",
+        "total": "221.04"
+      }
+    },
+    {
+      "rowNumber": 4,
+      "status": "OK",
+      "instrument": "IE00BK5BQT80",
+      "fields": {
+        "date": "2024-07-15",
+        "isin": "IE00BK5BQT80",
+        "ticker": "VWCE",
+        "name": "Vanguard FTSE All-World UCITS ETF",
+        "quantity": "10.000000",
+        "price": "99.9900",
+        "total": "1000.40"
+      }
+    }
+  ]
+}

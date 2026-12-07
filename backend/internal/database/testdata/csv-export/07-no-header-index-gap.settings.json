@@ -1,0 +1,33 @@
+{
+  "encoding": "auto",
+  "delimiter": ";",
+  "quoteChar": "\"",
+  "headerRow": false,
+  "skipLines": 0,
+  "decimalSeparator": ",",
+  "thousandsSeparator": ".",
+  "dateFormat": "DD.MM.YYYY",
+  "stripEuro": true,
+  "mapping": {
+    "isin": {
+      "index": 2
+    },
+    "wkn": null,
+    "ticker": null,
+    "name": {
+      "index": 7
+    },
+    "quantity": {
+      "index": 4
+    },
+    "price": {
+      "index": 5
+    },
+    "date": {
+      "index": 1
+    },
+    "total": {
+      "index": 8
+    }
+  }
+}

@@ -320,9 +320,25 @@ button next to "Choose file". The file is built entirely in the browser
   `groups[txId]` summary (`pricedLines`, `totalLines`, `change`, `changePct`) cover
   the matching lines only, and a transaction without matching lines is absent. Every
   returned group also carries `allLines`, the line count of the whole transaction
-  whatever the filter (`allLines - shown lines` = hidden lines, used for the delete
-  warning). Without `instrumentIds` the response is unchanged apart from `allLines`
-  (equal to `totalLines`), so the CSV export and the Transactions tab are unaffected.
+  whatever the filter. `totalLines` counts the transaction's matching lines whatever
+  the page, so `allLines - totalLines` is the number of hidden lines (not a count of
+  the rows on the current page); the delete warning uses it. Without `instrumentIds`
+  the response is unchanged apart from `allLines` (equal to `totalLines`), so the CSV
+  export and the Transactions tab are unaffected.
+- Dashboard behaviour of the filtered history (final decisions):
+  - A transaction shows only its lines for the selected positions, each as is; the
+    group header total follows those lines, like the chart figures.
+  - A "Showing: AAPL, MSFT" text sits between "Rows per page" and "Fields shown". It
+    lists all selected positions (not just those on the page) in legend order, wraps
+    when long, and appears only when a filter is set.
+  - With every position toggled off the table shows "No positions selected. Use the
+    legend to show a position.", the text reads "No positions selected", and
+    pagination shows page 1 of 1.
+  - Deleting always removes the whole transaction. When lines for positions not shown
+    are hidden, the confirmation says so ("This also deletes N line(s) for positions
+    not shown."); with nothing hidden there is no warning.
+  - The filter persists through tab switches and resets on page reload. The
+    Transactions tab and the CSV export are not filtered.
 
 ### Favorites
 

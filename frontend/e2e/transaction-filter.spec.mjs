@@ -52,7 +52,7 @@ async function showAll(page) {
 
 test('2 of 5 positions filter mixed groups, summaries and pages in legend order; Show all resets page', async ({ page, filterFixture }) => {
   await open(page);
-  await dashboard(page).getByLabel('Rows per page', { exact: true }).selectOption('10');
+  await dashboard(page).getByRole('combobox', { name: 'Rows per page', exact: true }).selectOption('10');
   await expect(pagination(page)).toHaveText('Page 1 of 5');
   await dashboard(page).getByRole('button', { name: 'Next', exact: true }).click();
   await expect(pagination(page)).toHaveText('Page 2 of 5');
@@ -96,7 +96,7 @@ test('all off gives the explicit table empty state and page 1 of 1, then Show al
 
 test('delete counts hidden positions across page splits, uses singular/plural, and deletes the whole group', async ({ page, filterFixture }) => {
   await open(page);
-  await dashboard(page).getByLabel('Rows per page', { exact: true }).selectOption('10');
+  await dashboard(page).getByRole('combobox', { name: 'Rows per page', exact: true }).selectOption('10');
   // Only 3 of 5 lines of transaction 70 fit page 1. Paging alone hides no positions.
   await dashboard(page).getByRole('button', { name: 'Delete transaction 70', exact: true }).click();
   await expect(warning(page)).toHaveCount(0);
@@ -121,7 +121,7 @@ test('delete counts hidden positions across page splits, uses singular/plural, a
   await expect.poll(() => filterFixture.deleted).toEqual([80]);
   await expect(dashboard(page).getByRole('region', { name: 'Transaction 80', exact: true })).toHaveCount(0);
   await showAll(page);
-  await dashboard(page).getByLabel('Rows per page', { exact: true }).selectOption('50');
+  await dashboard(page).getByRole('combobox', { name: 'Rows per page', exact: true }).selectOption('50');
   await expect(rows(page)).toHaveCount(37);
   expect(filterFixture.lines.some(line => line.transactionId === 80)).toBe(false);
 });
@@ -149,7 +149,9 @@ test('selection survives tabs, leaves saving-plan and CSV export unfiltered, and
   expect(csv.split('\r\n').filter(Boolean)).toHaveLength(43);
   for (const position of filterFixture.positions) expect(csv).toContain(`${position.ticker};`);
   expect(filterFixture.calls.some(call => call.endpoint === 'transactions' && call.query.pageSize === '250' && !('instrumentIds' in call.query))).toBe(true);
-  await tabs.getByRole('link', { name: 'Dashboard', exact: true }).click();
+  // The Next dev indicator covers the bottom-left phone tab. Native keyboard
+  // navigation exercises the same link in both dev and standalone production.
+  await tabs.getByRole('link', { name: 'Dashboard', exact: true }).press('Enter');
   await expect(caption(page)).toHaveText('Showing: ZZZ, MSFT');
   await expect(rows(page)).toHaveCount(18);
   await page.reload();
@@ -174,6 +176,22 @@ test('long selected ticker text wraps inside the toolbar at phone widths', async
   await page.screenshot({ path: testInfo.outputPath('transaction-filter-wrap.png'), fullPage: true });
 });
 
+test('Fields shown popup stays inside the viewport after the filtered toolbar wraps', async ({ page, filterFixture }) => {
+  filterFixture.positions.slice(0, 4).forEach((position, index) => { position.ticker = `LONG.TICKER.NUMBER.${index + 1}`; });
+  await open(page);
+  const fields = dashboard(page).locator('.table-columns');
+  for (const ids of [filterFixture.positions.map(position => position.instrumentId), [], [5, 2, 9, 1]]) {
+    await select(page, filterFixture, ids);
+    await fields.locator('summary').click();
+    await expect(fields).toHaveAttribute('open', '');
+    const panel = await fields.locator('.column-options').boundingBox();
+    expect(panel?.x, 'Fields shown left edge stays on screen').toBeGreaterThanOrEqual(0);
+    expect(panel.x + panel.width, 'Fields shown right edge stays on screen').toBeLessThanOrEqual(page.viewportSize().width);
+    await assertNoOverflow(page, 'Opened Fields shown under a filtered toolbar');
+    await fields.locator('summary').click();
+  }
+});
+
 test('failed new chart selection reverts an applied filter and a late candidate table response cannot win', async ({ page, filterFixture }) => {
   await open(page);
   await select(page, filterFixture, [5, 9]);
@@ -186,7 +204,7 @@ test('failed new chart selection reverts an applied filter and a late candidate 
   const transactions = filterFixture.held.find(call => call.endpoint === 'transactions');
   await performance.release();
   filterFixture.held = filterFixture.held.filter(call => call !== performance);
-  await expect(page.getByRole('alert')).toContainText('Could not update the chart selection.');
+  await expect(dashboard(page).getByRole('alert')).toContainText('Could not update the chart selection.');
   await expect(caption(page)).toHaveText('Showing: ZZZ, MSFT');
   await expect(rows(page)).toHaveCount(18);
   await expect(dashboard(page)).toHaveAttribute('aria-busy', 'false');

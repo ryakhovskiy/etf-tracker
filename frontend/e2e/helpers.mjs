@@ -98,6 +98,13 @@ export async function assertNoOverflow(page, label) {
       for (let ancestor = element; ancestor; ancestor = ancestor.parentElement) {
         const style = getComputedStyle(ancestor);
         if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' || Number(style.opacity) === 0) hidden = true;
+        // A closed native details panel can retain nonzero layout bounds while
+        // its content is unpainted. Its first direct summary stays visible.
+        // Check each ancestor so nested details cannot hide an outer summary.
+        if (ancestor !== element && ancestor instanceof HTMLDetailsElement && !ancestor.open) {
+          const summary = [...ancestor.children].find(child => child.tagName === 'SUMMARY');
+          if (!summary?.contains(element)) hidden = true;
+        }
         // A native table header may stay accessible while an absolute zero-area
         // CSS clip hides it and its descendants visually. This differs from
         // ordinary overflow:hidden, which must still expose clipped-content bugs.

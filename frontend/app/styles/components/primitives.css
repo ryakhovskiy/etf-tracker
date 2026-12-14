@@ -185,6 +185,8 @@ html[data-theme^="tech-"] :is(.badge, .pill, .chip, .state-pill) { border-radius
 .page-size { display: flex; align-items: center; gap: 10px; margin: 0; font-weight: 500; }
 .page-size select { min-height: 40px; }
 .table-columns { position: relative; }
+/* Alone on a wrapped line it would sit at the left edge, and its right-anchored panel would open off-screen. Keep it on the right. */
+.table-toolbar > .table-columns { margin-left: auto; }
 .table-columns summary {
   display: inline-flex; align-items: center; min-height: 40px; padding: 0 16px;
   border: 1px solid var(--border-strong); border-radius: var(--radius-sm);

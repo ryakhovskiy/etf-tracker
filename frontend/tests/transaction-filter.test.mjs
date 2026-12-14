@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test, afterEach } from 'node:test';
 import { JSDOM } from 'jsdom';
 import React from 'react';
@@ -325,4 +326,11 @@ test('hiddenLineCount compares whole-transaction and matching line counts only',
   assert.equal(hiddenLineCount({ allLines: 1, totalLines: 1 }), 0);
   assert.equal(hiddenLineCount(undefined), 0);
   assert.equal(hiddenLineCount({ totalLines: 2 }), 0, 'a response without allLines never warns');
+});
+
+test('the column chooser stays right-aligned in the toolbar so its right-anchored panel never opens off-screen on phones', () => {
+  // jsdom has no layout; the measured check (panel inside 360/375 px) lives in the e2e suite. This guards the rule that fixes it.
+  const css = readFileSync(new URL('../app/styles/components/primitives.css', import.meta.url), 'utf8');
+  assert.match(css, /\.column-options\s*\{[^}]*position:\s*absolute;[^}]*right:\s*0/s, 'the panel is anchored to the right edge of the chooser');
+  assert.match(css, /\.table-toolbar\s*>\s*\.table-columns\s*\{[^}]*margin-left:\s*auto/s, 'the chooser must keep to the right when it wraps onto its own line');
 });

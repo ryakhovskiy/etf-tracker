@@ -307,6 +307,22 @@ button next to "Choose file". The file is built entirely in the browser
   without usable quotes show unavailable current figures. This view selection
   persists through tab switches and data refreshes; market-price fetches still
   cover the full portfolio.
+- Each performance `series` item carries `{instrumentId, name, ticker, values}`;
+  `ticker` is present in filtered and unfiltered responses.
+- The same selection filters the Dashboard's Transactions history.
+  `GET /api/portfolios/{p}/transactions` accepts `instrumentIds` with exactly the
+  performance semantics, parsed by one shared helper: absent = every line, present
+  but empty = no lines (`lines: []`, `total: 0`, `groups: {}`), otherwise one
+  comma-separated value of at most 100 positive integers, else `400 INVALID_ITEMS`.
+  IDs of instruments not in the portfolio match nothing; another user's portfolio
+  stays `404`. The line filter is the same function the performance route uses and
+  runs before group performance and pagination: `total`, the page contents and each
+  `groups[txId]` summary (`pricedLines`, `totalLines`, `change`, `changePct`) cover
+  the matching lines only, and a transaction without matching lines is absent. Every
+  returned group also carries `allLines`, the line count of the whole transaction
+  whatever the filter (`allLines - shown lines` = hidden lines, used for the delete
+  warning). Without `instrumentIds` the response is unchanged apart from `allLines`
+  (equal to `totalLines`), so the CSV export and the Transactions tab are unaffected.
 
 ### Favorites
 
@@ -784,7 +800,7 @@ duplicate lines or stale preview where applicable.
 | Favorites | `GET /api/favorites`; `PUT/DELETE /api/favorites/{i}`; `PUT /api/favorites/order`; `GET /api/instruments/{i}/chart` (ticker detail view) |
 | Portfolios/items | `GET/POST /api/portfolios`; `GET /api/portfolios/summaries`; `GET/PATCH/DELETE /api/portfolios/{p}`; `GET/POST .../{p}/items`; `DELETE .../{p}/items/{i}`; `PUT /api/users/me/instruments/{i}/pay-delay` |
 | Instruments | `GET /api/instruments/search`; `GET .../search/online` (`provider=av` explicit fallback); `POST /api/instruments` |
-| Transactions | `GET /api/portfolios/{p}/saving-plan`; `GET/POST .../{p}/transactions`; `DELETE .../{p}/transactions/{txId}`; `GET .../{p}/performance` |
+| Transactions | `GET /api/portfolios/{p}/saving-plan`; `GET/POST .../{p}/transactions` (GET: optional `instrumentIds`, `page`, `pageSize`); `DELETE .../{p}/transactions/{txId}`; `GET .../{p}/performance[?instrumentIds=…]` |
 | CSV | `GET/PUT /api/users/me/csv-settings`; `POST /api/portfolios/{p}/imports/parse`, `/imports/validate`, `/imports` |
 | CSV export | No routes of its own: the browser reads `GET /api/portfolios/{p}/transactions` (≤250 per page) and `GET /api/portfolios/{p}/items` (ISINs) |
 | Prices | `GET /api/market-data/budget`; `GET /api/portfolios/{p}/price-fetch/estimate`; `POST .../{p}/price-fetch-jobs`; `GET /api/price-fetch-jobs/{jobId}[?since=<version>]` (long poll, see Jobs); `POST /api/price-refresh-jobs` (user-level Yahoo real-time refresh, see below) |

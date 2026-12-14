@@ -21,6 +21,10 @@
 .txn-line + .txn-line { background: transparent; }
 .txn-line:nth-child(odd) { background: color-mix(in srgb, var(--surface-sunken) 55%, transparent); }
 
+/* The positions the legend filter leaves in the history. Wraps between the page size and the field chooser; long lists break anywhere so a phone never scrolls sideways. */
+.transaction-filter { flex: 1 1 200px; min-width: 0; margin: 0; font-size: 13px; color: var(--text-muted); overflow-wrap: anywhere; }
+.transaction-empty { margin: 0; padding: 32px 16px; text-align: center; color: var(--text-muted); font-size: 14px; }
+
 /* Per-position gain/loss inside a card. Sign and arrow are in the text; colour only reinforces. */
 .transaction-performance { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: var(--radius-sm); font-variant-numeric: tabular-nums; font-size: 13px; }
 .transaction-performance.performance-positive { background: var(--positive-soft); }

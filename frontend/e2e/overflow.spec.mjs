@@ -35,3 +35,19 @@ test('overflow guard respects SVG viewport clipping while rejecting visible path
   await page.setContent(fixture('hidden', width + 160));
   await expect(assertNoOverflow(page, 'oversized SVG root fixture')).rejects.toThrow(/svg/);
 });
+
+test('overflow guard ignores closed details content while checking open panels and summaries', async ({ page }) => {
+  const fixture = content => `<meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}.outside{position:absolute;left:-200px;width:300px;height:50px}</style>${content}`;
+  await page.setContent(fixture('<details><summary>Fields shown</summary><div class="outside">Closed popup</div></details>'));
+  await assertNoOverflow(page, 'native closed details content');
+  await page.locator('summary').click();
+  await expect(assertNoOverflow(page, 'same open details popup')).rejects.toThrow(/div\.outside/);
+  await page.setContent(fixture('<details><summary><span class="outside">Visible summary</span></summary><div>Closed popup</div></details>'));
+  await expect(assertNoOverflow(page, 'closed details visible summary')).rejects.toThrow(/span\.outside/);
+  await page.setContent(fixture('<details open><summary>Outer</summary><details><summary>Inner</summary><div class="outside">Nested closed popup</div></details></details>'));
+  await assertNoOverflow(page, 'nested closed details content');
+  await page.locator('details details summary').click();
+  await expect(assertNoOverflow(page, 'same nested open details popup')).rejects.toThrow(/div\.outside/);
+  await page.setContent(fixture('<details><summary>First direct summary</summary><summary class="outside">Unpainted second summary</summary></details>'));
+  await assertNoOverflow(page, 'only the first direct summary is painted');
+});

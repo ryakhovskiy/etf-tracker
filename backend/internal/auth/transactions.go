@@ -8,6 +8,35 @@ import (
 	"strings"
 )
 
+// parseInstrumentIDs reads the optional instrumentIds filter shared by the
+// performance and transactions endpoints. Absent returns nil (every position);
+// present but empty returns an empty selection (no positions). Otherwise it
+// expects exactly one comma-separated value of at most 100 positive integers
+// and writes INVALID_ITEMS when that does not hold.
+func parseInstrumentIDs(w http.ResponseWriter, r *http.Request) ([]int64, bool) {
+	values, present := r.URL.Query()["instrumentIds"]
+	if !present {
+		return nil, true
+	}
+	if len(values) != 1 || len(strings.Split(values[0], ",")) > 100 {
+		apiError(w, 400, "INVALID_ITEMS", "Choose up to 100 instrument IDs.")
+		return nil, false
+	}
+	instrumentIDs := []int64{}
+	if values[0] == "" {
+		return instrumentIDs, true
+	}
+	for _, raw := range strings.Split(values[0], ",") {
+		instrumentID, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || instrumentID < 1 {
+			apiError(w, 400, "INVALID_ITEMS", "Instrument IDs must be positive integers.")
+			return nil, false
+		}
+		instrumentIDs = append(instrumentIDs, instrumentID)
+	}
+	return instrumentIDs, true
+}
+
 func (h *Handler) registerTransactionRoutes(mux *http.ServeMux) {
 	for _, resource := range []string{"saving-plan", "performance", "transactions"} {
 		mux.HandleFunc("GET /api/portfolios/{id}/"+resource, h.protected(func(w http.ResponseWriter, r *http.Request, user string) {
@@ -21,23 +50,9 @@ func (h *Handler) registerTransactionRoutes(mux *http.ServeMux) {
 			case "saving-plan":
 				value, err = h.store.SavingPlan(r.Context(), user, id)
 			case "performance":
-				var instrumentIDs []int64
-				if values, present := r.URL.Query()["instrumentIds"]; present {
-					instrumentIDs = []int64{}
-					if len(values) != 1 || len(strings.Split(values[0], ",")) > 100 {
-						apiError(w, 400, "INVALID_ITEMS", "Choose up to 100 instrument IDs.")
-						return
-					}
-					if values[0] != "" {
-						for _, raw := range strings.Split(values[0], ",") {
-							instrumentID, parseErr := strconv.ParseInt(raw, 10, 64)
-							if parseErr != nil || instrumentID < 1 {
-								apiError(w, 400, "INVALID_ITEMS", "Instrument IDs must be positive integers.")
-								return
-							}
-							instrumentIDs = append(instrumentIDs, instrumentID)
-						}
-					}
+				instrumentIDs, ok := parseInstrumentIDs(w, r)
+				if !ok {
+					return
 				}
 				value, err = h.store.PerformanceForInstruments(r.Context(), user, id, instrumentIDs)
 			case "transactions":
@@ -57,7 +72,11 @@ func (h *Handler) registerTransactionRoutes(mux *http.ServeMux) {
 						return
 					}
 				}
-				value, err = h.store.Transactions(r.Context(), user, id, page, pageSize)
+				instrumentIDs, ok := parseInstrumentIDs(w, r)
+				if !ok {
+					return
+				}
+				value, err = h.store.TransactionsForInstruments(r.Context(), user, id, page, pageSize, instrumentIDs)
 			}
 			if err != nil {
 				storeError(w, err)

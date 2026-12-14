@@ -15,6 +15,7 @@ const { HoldingsChart, HoldingsPlot, HoldingsTooltip } = await import('../compon
 
 const plotFor = performance => HoldingsPlot({ performance, domain: [Date.parse(`${performance.dates[0]}T00:00:00Z`), Date.parse(`${performance.current?.chartPoint ? performance.current.asOfTo : performance.dates.at(-1)}T00:00:00Z`)] });
 const { Dashboard } = await import('../components/dashboard.tsx');
+const { PortfolioUpdatesProvider } = await import('../components/portfolio-updates.tsx');
 const { PerformanceOverview: SelectionOverview } = await import('../components/performance-overview.tsx');
 const { useInstrumentSelection } = await import('../components/use-instrument-selection.ts');
 // The Dashboard owns the selection; this harness owns it for tests that mount the overview alone.
@@ -209,14 +210,15 @@ test('job submits Berlin today and holdings priority, shows progress, then reloa
   if(new URL(url,'http://localhost').pathname.endsWith('/price-fetch-jobs/job')) return json(await progress.read(new URL(url,'http://localhost').searchParams.get('since'),{signal:init.signal}));
   throw Error(`Unexpected call ${url}`);
  });
- const view = render(React.createElement(Dashboard,{id:'1'}));
+ const view = render(React.createElement(PortfolioUpdatesProvider,{activeTab:'dashboard'},React.createElement(Dashboard,{id:'1'})));
  fireEvent.click(await screen.findByRole('button',{name:'Fetch current value (uses 1 requests)'}));
  await waitFor(()=>assert.deepEqual(submitted,{date:today(),instrumentIds:[1,2],priority:'HOLDINGS_VALUE'}));
  await screen.findByText(/1\/2 · next request in/);
  await act(async()=>{finished=true;progress.finish([{instrumentId:1,status:'OK'},{instrumentId:2,status:'NO_SYMBOL'}]);});
  await screen.findByText('1 of 2 holdings updated',{}, {timeout:4000});
  await screen.findByText('Current performance',{exact:true});
- assert.ok(loads>=2);assert.equal(sessionStorage.getItem('current-value-fetch:1'),null);
+ // The refresh after the job goes through the updates revision once: initial load plus exactly one reload.
+ await act(async()=>{});assert.equal(loads,2);assert.equal(sessionStorage.getItem('current-value-fetch:1'),null);
  view.unmount();
  render(React.createElement(Dashboard,{id:'1'}));
  await screen.findByText('Current performance',{exact:true});

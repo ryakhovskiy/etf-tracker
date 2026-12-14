@@ -43,15 +43,66 @@ export function Dashboard({id}:{id:string}){
  const [baseError,setBaseError]=useState("");const [tableError,setTableError]=useState("");const [toast,setToast]=useState("");const [deleting,setDeleting]=useState<TransactionRow|null>(null);const [busy,setBusy]=useState(false);const [baseLoading,setBaseLoading]=useState(false);const [transactionsLoading,setTransactionsLoading]=useState(false);
  const loading=baseLoading||transactionsLoading;
  // The chart's figures and the item count; independent of the table's page and filter.
- const loadBase=async()=>{const version=++baseVersion.current;setBaseLoading(true);try{const [nextPerformance,portfolio]=await Promise.all([api<Performance>(`/api/portfolios/${id}/performance`),api<{itemCount:number}>(`/api/portfolios/${id}`)]);if(version!==baseVersion.current)return;setPerformance(nextPerformance);setItems(portfolio.itemCount);setBaseError("");}catch(e){if(version===baseVersion.current)setBaseError((e as Error).message);}finally{if(version===baseVersion.current)setBaseLoading(false);}};
+  const loadBase = async () => {
+    const version = ++baseVersion.current;
+    setBaseLoading(true);
+    try {
+      const [nextPerformance, portfolio] = await Promise.all([
+        api<Performance>(`/api/portfolios/${id}/performance`),
+        api<{ itemCount: number }>(`/api/portfolios/${id}`),
+      ]);
+      if (version !== baseVersion.current) return;
+      setPerformance(nextPerformance);
+      setItems(portfolio.itemCount);
+      setBaseError("");
+    } catch (e) {
+      if (version === baseVersion.current) setBaseError((e as Error).message);
+    } finally {
+      if (version === baseVersion.current) setBaseLoading(false);
+    }
+  };
  // The table page for the current selection. A newer request, or a changed selection, makes an older response lose.
- const loadTransactions=async()=>{const version=++transactionVersion.current;if(noneSelected){setTransactions(EMPTY_PAGE);setTableError("");setTransactionsLoading(false);return;}setTransactionsLoading(true);try{const filter=filterIds===null?"":`&instrumentIds=${filterIds}`;const next=await api<TransactionPage>(`/api/portfolios/${id}/transactions?pageSize=${pageSize}&page=${page}${filter}`);if(version!==transactionVersion.current)return;setTransactions(next);setTableError("");}catch(e){if(version===transactionVersion.current)setTableError((e as Error).message);}finally{if(version===transactionVersion.current)setTransactionsLoading(false);}};
- const load=()=>Promise.all([loadBase(),loadTransactions()]);
+  const loadTransactions = async () => {
+    const version = ++transactionVersion.current;
+    if (noneSelected) {
+      // Nothing is selected: the empty state is derived, so there is nothing to request.
+      setTransactions(EMPTY_PAGE);
+      setTableError("");
+      setTransactionsLoading(false);
+      return;
+    }
+    setTransactionsLoading(true);
+    try {
+      const filter = filterIds === null ? "" : `&instrumentIds=${filterIds}`;
+      const next = await api<TransactionPage>(`/api/portfolios/${id}/transactions?pageSize=${pageSize}&page=${page}${filter}`);
+      if (version !== transactionVersion.current) return;
+      setTransactions(next);
+      setTableError("");
+    } catch (e) {
+      if (version === transactionVersion.current) setTableError((e as Error).message);
+    } finally {
+      if (version === transactionVersion.current) setTransactionsLoading(false);
+    }
+  };
  useEffect(()=>{void loadBase();return()=>{baseVersion.current++;};},[id,revision]);
  useEffect(()=>{void loadTransactions();return()=>{transactionVersion.current++;};},[id,page,pageSize,revision,filterKey]);
  useEffect(()=>{if(activeTab==="dashboard"&&sessionStorage.getItem("transaction-committed")===id){setToast("Transaction committed successfully.");sessionStorage.removeItem("transaction-committed");}},[id,activeTab,revision]);
  // changed() bumps the revision, which reloads the figures and the table (one owner); stepping back a page rides on the same render.
- const remove=async()=>{if(!deleting)return;setBusy(true);try{await api(`/api/portfolios/${id}/transactions/${deleting.transactionId}`,{method:"DELETE"});changed();setDeleting(null);if(page>1&&transactions&&transactions.lines.every(l=>l.transactionId===deleting.transactionId))setPage(page-1);}catch(e){setTableError((e as Error).message);}finally{setBusy(false);}};
+  const remove = async () => {
+    if (!deleting) return;
+    setBusy(true);
+    try {
+      await api(`/api/portfolios/${id}/transactions/${deleting.transactionId}`, { method: "DELETE" });
+      changed();
+      setDeleting(null);
+      const onlyThisTransactionOnPage = transactions?.lines.every(line => line.transactionId === deleting.transactionId);
+      if (page > 1 && onlyThisTransactionOnPage) setPage(page - 1);
+    } catch (e) {
+      setTableError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
  const hiddenLines=deleting?hiddenLineCount(transactions?.groups?.[deleting.transactionId]):0;
  const pages=noneSelected||!transactions?1:Math.max(1,Math.ceil(transactions.total/pageSize));
   return (
@@ -63,7 +114,7 @@ export function Dashboard({id}:{id:string}){
         : !items ? <p>No items yet. <Link href={`/portfolios/${id}/items`}>Manage items</Link></p>
         : !performance.dates.length ? <p>Commit a transaction to get started. <Link href={`/portfolios/${id}/transactions`}>Go to transactions</Link></p>
         : <>
-          <PerformanceOverview id={id} performance={performance} selection={selection} reload={async () => { changed(); await load(); }} />
+          <PerformanceOverview id={id} performance={performance} selection={selection} reload={async () => changed()} />
           <h2>Transactions</h2>
           <div className="table-toolbar">
             <PageSize value={pageSize} disabled={loading || busy} onChange={value => { setPageSize(value); setPage(1); }} />

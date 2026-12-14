@@ -11,6 +11,7 @@ const {render,screen,fireEvent,waitFor,cleanup}=await import('@testing-library/r
 const {Transactions}=await import('../components/transactions.tsx');
 const {TransactionDraftProvider}=await import('../components/transaction-draft.tsx');
 const {Dashboard}=await import('../components/dashboard.tsx');
+const {PortfolioUpdatesProvider}=await import('../components/portfolio-updates.tsx');
 const {HoldingsPlot}=await import('../components/holdings-chart.tsx');
 const {TransactionPerformance,TransactionPerformanceTotal}=await import('../components/transaction-performance.tsx');
 
@@ -57,8 +58,10 @@ test('dashboard paginates 50 lines and deletion reloads totals and chart',async 
  let deleted=false;let performanceCalls=0;const requested=[];
  const line={id:1,transactionId:1,instrumentId:1,date:'2025-01-01',ticker:'AAPL',name:'Apple',quantity:'2.000000',price:'10.0000',amount:'20.00',source:'MANUAL'};
  t.mock.method(globalThis,'fetch',async(url,init)=>{requested.push(url);if(init.method==='DELETE'){deleted=true;return new Response(null,{status:204});}if(url.includes('performance')){performanceCalls++;return json({...performance,invested:deleted?'10.00':'20.00',totals:deleted?['10.00']:performance.totals});}if(url.includes('transactions?'))return json({lines:[{...line,transactionId:url.endsWith('2')?2:1}],total:51,page:url.endsWith('2')?2:1});return json({itemCount:1});});
- render(React.createElement(Dashboard,{id:'1'}));await screen.findAllByText(/20,00\s€/);fireEvent.click(screen.getByRole('button',{name:'Next'}));await screen.findByRole('button',{name:'Delete transaction 2'});assert.ok(requested.some(url=>url.endsWith('page=2')));
- fireEvent.click(screen.getByRole('button',{name:'Delete transaction 2'}));fireEvent.click(screen.getByRole('button',{name:'Delete transaction',exact:true}));await waitFor(()=>assert.ok(deleted));await waitFor(()=>assert.ok(performanceCalls>=3));await screen.findAllByText(/10,00\s€/);
+ render(React.createElement(PortfolioUpdatesProvider,{activeTab:'dashboard'},React.createElement(Dashboard,{id:'1'})));await screen.findAllByText(/20,00\s€/);fireEvent.click(screen.getByRole('button',{name:'Next'}));await screen.findByRole('button',{name:'Delete transaction 2'});assert.ok(requested.some(url=>url.endsWith('page=2')));
+ fireEvent.click(screen.getByRole('button',{name:'Delete transaction 2'}));fireEvent.click(screen.getByRole('button',{name:'Delete transaction',exact:true}));await waitFor(()=>assert.ok(deleted));
+ // The reload that follows the DELETE must include the totals and chart (page changes no longer refetch them).
+ await waitFor(()=>assert.ok(requested.slice(requested.findIndex(url=>url.includes('/transactions/2'))+1).some(url=>url.includes('performance'))));await screen.findAllByText(/10,00\s€/);
 });
 
 test('rendered chart spaces uneven purchase dates by elapsed time',async()=>{

@@ -15,13 +15,16 @@ const { HoldingsChart, HoldingsPlot, HoldingsTooltip } = await import('../compon
 
 const plotFor = performance => HoldingsPlot({ performance, domain: [Date.parse(`${performance.dates[0]}T00:00:00Z`), Date.parse(`${performance.current?.chartPoint ? performance.current.asOfTo : performance.dates.at(-1)}T00:00:00Z`)] });
 const { Dashboard } = await import('../components/dashboard.tsx');
-const { PerformanceOverview } = await import('../components/performance-overview.tsx');
+const { PerformanceOverview: SelectionOverview } = await import('../components/performance-overview.tsx');
+const { useInstrumentSelection } = await import('../components/use-instrument-selection.ts');
+// The Dashboard owns the selection; this harness owns it for tests that mount the overview alone.
+const PerformanceOverview = props => React.createElement(SelectionOverview, { ...props, selection: useInstrumentSelection(props.id, props.performance) });
 const { performanceDisplay, axisEuro, quoteDates } = await import('../lib/performance.ts');
 const { chartData, today } = await import('../lib/transactions.ts');
 afterEach(() => { cleanup(); sessionStorage.clear(); window.localStorage.clear(); });
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
 const p = {
- dates: ['2026-10-01','2026-11-01'], series: [{ instrumentId: 1, name: 'Apple', values: ['100.00','110.00'] }, { instrumentId: 2, name: 'SAP', values: ['100.00','100.00'] }],
+ dates: ['2026-10-01','2026-11-01'], series: [{ instrumentId: 1, ticker: 'AAPL', name: 'Apple', values: ['100.00','110.00'] }, { instrumentId: 2, ticker: 'SAP', name: 'SAP', values: ['100.00','100.00'] }],
  totals: ['200.00','210.00'], invested: '200.00', atPurchase: { value: '210.00', performance: '10.00', performancePct: '5.00' }, current: null,
 };
 const current = {
@@ -77,7 +80,8 @@ test('legend toggles remove positions and recalculate all five figures, quote me
  assert.equal(calls.filter(call=>call.url.includes('/estimate')).length,priceEstimates);
  assert.ok(calls.some(call=>call.url.includes('/performance?instrumentIds=1')));
  fireEvent.click(within(legend).getByRole('button',{name:'Apple',exact:true}));
- await screen.findByText('No positions selected. Use the legend to show a position.');
+ // The chart and the transaction table both show the message.
+ await waitFor(()=>assert.equal(screen.getAllByText('No positions selected. Use the legend to show a position.').length,2));
  for(const label of ['Total invested','Holdings value at purchase prices','Current value'])assert.equal(figureValue(label),'0,00 €');
  for(const label of ['Performance at purchase prices','Current performance'])assert.equal(figureValue(label),'0,00 € (–)');
  assert.equal(view.container.querySelectorAll('path.recharts-area-area').length,0);

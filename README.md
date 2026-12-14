@@ -2,7 +2,7 @@
 
 A small Go + Next.js app with Google login/signup, SQLite-backed users and refresh tokens, JWT access tokens, and private portfolios with a search-driven stock/ETF picker.
 
-See [Implemented feature facts](docs/feature-facts.md) for the concise agent reference, current provider roles, and implementation status across the feature specs.
+See [Feature facts](docs/feature-facts.md) for a short per-feature index: what each feature does, where its code and endpoints live, and the gotchas to know.
 
 ## Setup
 

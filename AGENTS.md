@@ -1,5 +1,5 @@
 # AGENTS.md
-Holdings is a private stock/ETF portfolio tracker: a Go API (`backend/`) with SQLite, and a Next.js App Router frontend (`frontend/`). Google OAuth is the only login. `docs/feature-facts.md` is the detailed feature reference (behaviour, provider roles, full API map); `README.md` covers setup and deployment. When the docs and the code/tests disagree, the code and tests are correct.
+Holdings is a private stock/ETF portfolio tracker: a Go API (`backend/`) with SQLite, and a Next.js App Router frontend (`frontend/`). Google OAuth is the only login. `docs/feature-facts.md` is a short per-feature index (what it does, code entry points and endpoints, key gotchas); `README.md` covers setup and deployment. When the docs and the code/tests disagree, the code and tests are correct.
 
 ## Commands
 

@@ -63,7 +63,7 @@ func TestTransactionPerformanceQuotesCoverageAndPagination(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantPct := "1.82"
-	want := TransactionGroupPerformance{TransactionChange: &TransactionChange{Change: "1.00", ChangePct: &wantPct}, PricedLines: 3, TotalLines: 5}
+	want := TransactionGroupPerformance{TransactionChange: &TransactionChange{Change: "1.00", ChangePct: &wantPct}, PricedLines: 3, TotalLines: 5, AllLines: 5}
 	if !reflect.DeepEqual(full.Groups[first], want) || full.Groups[second].TransactionChange != nil || full.Lines[0].Performance != nil {
 		t.Fatalf("unexpected group coverage: %+v", full)
 	}

@@ -132,6 +132,7 @@ func (s *Store) currentValuation(ctx context.Context, lines []TransactionRow, p 
 type PerformanceSeries struct {
 	InstrumentID int64    `json:"instrumentId"`
 	Name         string   `json:"name"`
+	Ticker       string   `json:"ticker"`
 	Values       []string `json:"values"`
 }
 type Performance struct {
@@ -149,6 +150,26 @@ func (s *Store) Performance(ctx context.Context, user string, id int64) (Perform
 	return s.PerformanceForInstruments(ctx, user, id, nil)
 }
 
+// filterLinesByInstruments keeps the lines of the selected instruments. A nil
+// selection keeps every line; an empty one keeps none. It is the single filter
+// behind both the performance and the transaction history.
+func filterLinesByInstruments(lines []TransactionRow, instrumentIDs []int64) []TransactionRow {
+	if instrumentIDs == nil {
+		return lines
+	}
+	selected := make(map[int64]bool, len(instrumentIDs))
+	for _, instrumentID := range instrumentIDs {
+		selected[instrumentID] = true
+	}
+	filtered := make([]TransactionRow, 0, len(lines))
+	for _, line := range lines {
+		if selected[line.InstrumentID] {
+			filtered = append(filtered, line)
+		}
+	}
+	return filtered
+}
+
 // A nil selection means the entire portfolio; an empty selection means no positions.
 // Filter the user-scoped transaction history before any valuation or rounding.
 func (s *Store) PerformanceForInstruments(ctx context.Context, user string, id int64, instrumentIDs []int64) (Performance, error) {
@@ -157,19 +178,7 @@ func (s *Store) PerformanceForInstruments(ctx context.Context, user string, id i
 	if err != nil {
 		return result, err
 	}
-	if instrumentIDs != nil {
-		selected := make(map[int64]bool, len(instrumentIDs))
-		for _, instrumentID := range instrumentIDs {
-			selected[instrumentID] = true
-		}
-		filtered := make([]TransactionRow, 0, len(lines))
-		for _, line := range lines {
-			if selected[line.InstrumentID] {
-				filtered = append(filtered, line)
-			}
-		}
-		lines = filtered
-	}
+	lines = filterLinesByInstruments(lines, instrumentIDs)
 	result = purchasePerformance(lines)
 	result.Current, err = s.currentValuation(ctx, lines, result)
 	return result, err
@@ -186,7 +195,7 @@ func purchasePerformance(lines []TransactionRow) Performance {
 	for _, l := range lines {
 		if _, ok := indices[l.InstrumentID]; !ok {
 			indices[l.InstrumentID] = len(result.Series)
-			result.Series = append(result.Series, PerformanceSeries{l.InstrumentID, l.Name, []string{}})
+			result.Series = append(result.Series, PerformanceSeries{InstrumentID: l.InstrumentID, Name: l.Name, Ticker: l.Ticker, Values: []string{}})
 			held[l.InstrumentID] = new(big.Int)
 			prices[l.InstrumentID] = new(big.Rat)
 		}

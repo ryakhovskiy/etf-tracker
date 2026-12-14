@@ -24,6 +24,9 @@ type TransactionGroupPerformance struct {
 	*TransactionChange
 	PricedLines int `json:"pricedLines"`
 	TotalLines  int `json:"totalLines"`
+	// AllLines counts every line of the whole transaction, whatever the
+	// instrument filter; TotalLines counts only the lines shown.
+	AllLines int `json:"allLines"`
 }
 
 // Compute complete transaction totals before pagination. Only fetched quotes on

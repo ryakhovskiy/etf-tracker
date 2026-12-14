@@ -297,10 +297,24 @@ type TransactionPage struct {
 }
 
 func (s *Store) Transactions(ctx context.Context, user string, id int64, page, pageSize int) (TransactionPage, error) {
-	all, err := s.transactionRows(ctx, user, id)
+	return s.TransactionsForInstruments(ctx, user, id, page, pageSize, nil)
+}
+
+// TransactionsForInstruments pages the history of the given instruments only.
+// A nil selection means every line; an empty selection means no lines. The
+// selection is applied before group performance and pagination, so Total and
+// the group summaries cover the matching lines, while AllLines still counts
+// every line of the whole transaction.
+func (s *Store) TransactionsForInstruments(ctx context.Context, user string, id int64, page, pageSize int, instrumentIDs []int64) (TransactionPage, error) {
+	every, err := s.transactionRows(ctx, user, id)
 	if err != nil {
 		return TransactionPage{}, err
 	}
+	allLines := make(map[int64]int)
+	for _, line := range every {
+		allLines[line.TransactionID]++
+	}
+	all := filterLinesByInstruments(every, instrumentIDs)
 	groups, err := s.transactionPerformance(ctx, all)
 	if err != nil {
 		return TransactionPage{}, err
@@ -319,10 +333,13 @@ func (s *Store) Transactions(ctx context.Context, user string, id int64, page, p
 	lines := ordered[start:min(start+pageSize, len(ordered))]
 	visibleGroups := make(map[int64]TransactionGroupPerformance)
 	for _, line := range lines {
-		visibleGroups[line.TransactionID] = groups[line.TransactionID]
+		group := groups[line.TransactionID]
+		group.AllLines = allLines[line.TransactionID]
+		visibleGroups[line.TransactionID] = group
 	}
 	return TransactionPage{Lines: lines, Total: len(ordered), Page: page, Groups: visibleGroups}, nil
 }
+
 func (s *Store) DeleteTransaction(ctx context.Context, user string, id, txID int64) error {
 	return s.write(ctx, func(conn *sql.Conn) error {
 		if err := owns(ctx, conn, user, id); err != nil {

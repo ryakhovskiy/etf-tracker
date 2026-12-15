@@ -1,5 +1,5 @@
 /* Forecast: scenario + saving inputs, year tiles, monthly table with a sticky Date column. Colours come from tokens only. */
-.forecast { min-width: 0; display: grid; gap: 16px; }
+.forecast { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .forecast .muted { color: var(--text-muted); }
 .forecast .field-error { color: var(--negative); font-size: 12px; }
 .forecast-notice { margin: 0; }

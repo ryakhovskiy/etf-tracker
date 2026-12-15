@@ -118,7 +118,7 @@ const ForecastTable = memo(function ForecastTable({ projection }: { projection: 
 });
 
 export function Forecast({ id }: { id: string }) {
-  const { revision, activeTab } = usePortfolioUpdates();
+  const { revision, activeTab, dividendSyncs } = usePortfolioUpdates();
   const [basis, setBasis] = useState<ForecastBasis | null>(null);
   const [saved, setSaved] = useState<ForecastSettings | null>(null);
   const [drafts, setDrafts] = useState<Drafts | null>(null);
@@ -162,7 +162,7 @@ export function Forecast({ id }: { id: string }) {
       setSaved(current => current && { ...current, savings: current.savings.filter(item => present.has(item.instrumentId)) });
     }).catch((e: Error) => { if (version === basisVersion.current) setBasisError(e.message); });
     return () => { basisVersion.current++; };
-  }, [id, revision, basisRefresh]);
+  }, [id, revision, basisRefresh, dividendSyncs]);
 
   const instrumentIds = useMemo(() => basis?.items.map(item => item.instrumentId) ?? [], [basis]);
   const priced = useMemo(() => new Set(basis?.items.filter(item => item.priceEur !== null).map(item => item.instrumentId)), [basis]);

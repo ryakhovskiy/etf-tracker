@@ -16,7 +16,7 @@ import { Forecast } from "./forecast";
 
 const tabs: { path: PortfolioTab; label: string; short?: string; Icon: (props: { size?: number }) => ReactNode }[] = [
   { path: "dashboard", label: "Dashboard", Icon: IconDashboard },
-  { path: "transactions", label: "Transactions", Icon: IconTransactions },
+  { path: "transactions", label: "Transactions", short: "Trades", Icon: IconTransactions },
   { path: "dividends", label: "Dividends", Icon: IconDividends },
   { path: "import", label: "Import/Export", short: "CSV", Icon: IconImport },
   { path: "items", label: "Manage items", short: "Items", Icon: IconItems },

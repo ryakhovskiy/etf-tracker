@@ -465,7 +465,7 @@ func (s *Store) applyQuoteDefaults(ctx context.Context, items []SavingPlanItem) 
 			continue
 		}
 		v.DefaultPrice = q.Price
-		v.QuoteID = q.ID
+		v.QuoteID, v.QuoteDate = q.ID, q.QuoteDate
 		d, _ := time.Parse("2006-01-02", q.QuoteDate)
 		v.PriceSource = "Fetched " + d.Format("02.01.2006")
 		if !q.QuoteTime.IsZero() {

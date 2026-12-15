@@ -178,11 +178,7 @@ func (s *Store) ForecastBasis(ctx context.Context, user string, id int64, today 
 			}
 		} else if p.QuoteID > 0 {
 			price, item.PriceSource = p.DefaultPrice, ptr("DEFAULT")
-			var date string
-			if err := s.db.QueryRowContext(ctx, "SELECT quote_date FROM price_quotes WHERE id=?", p.QuoteID).Scan(&date); err != nil {
-				return out, err
-			}
-			item.QuoteDate = ptr(date)
+			item.QuoteDate = ptr(p.QuoteDate)
 		}
 		if v, ok := new(big.Rat).SetString(price); ok && v.Sign() > 0 {
 			item.PriceEUR = ptr(price)
@@ -288,6 +284,9 @@ func parseForecastSettings(in ForecastSettings) (forecastParsed, error) {
 			out.rates[sc] = n
 		}
 	}
+	if in.Savings == nil {
+		fields["savings"] = "Send the savings list, empty ([]) for none."
+	}
 	seen := map[int64]bool{}
 	for i, sv := range in.Savings {
 		n, ok := parseE2(sv.Amount)
@@ -309,10 +308,20 @@ func parseForecastSettings(in ForecastSettings) (forecastParsed, error) {
 // ForecastSettings returns the saved settings or, with nothing saved, the
 // defaults (Realistic; 7, 5, 2 and -3 percent) and no savings.
 func (s *Store) ForecastSettings(ctx context.Context, user string, id int64) (ForecastSettings, error) {
-	if _, err := s.Portfolio(ctx, user, id); err != nil {
+	// One read transaction: owner, settings and savings come from the same snapshot.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
 		return ForecastSettings{}, err
 	}
-	return readForecastSettings(ctx, s.db, id)
+	defer func() { _ = tx.Rollback() }()
+	var owned int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM portfolios WHERE id=? AND user_id=?`, id, user).Scan(&owned); err != nil {
+		return ForecastSettings{}, err
+	}
+	if owned == 0 {
+		return ForecastSettings{}, ErrNotFound
+	}
+	return readForecastSettings(ctx, tx, id)
 }
 
 type forecastQuerier interface {

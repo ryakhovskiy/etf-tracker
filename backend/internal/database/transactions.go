@@ -198,6 +198,7 @@ type SavingPlanItem struct {
 	AVLinkedAt    string `json:"avLinkedAt,omitempty"`
 	AVSearchTerm  string `json:"avSearchTerm,omitempty"`
 	QuoteID       int64  `json:"quoteId,omitempty"`
+	QuoteDate     string `json:"-"` // date of the quote chosen as default
 	InstrumentID  int64  `json:"instrumentId"`
 	ISIN          string `json:"isin,omitempty"`
 	Type          string `json:"type"`

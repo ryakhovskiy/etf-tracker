@@ -117,7 +117,12 @@ export function Forecast({ id }: { id: string }) {
   const [basis, setBasis] = useState<ForecastBasis | null>(null);
   const [saved, setSaved] = useState<ForecastSettings | null>(null);
   const [drafts, setDrafts] = useState<Drafts | null>(null);
-  const [error, setError] = useState("");
+  // Each request owns its error, so one succeeding never hides the other's failure.
+  const [settingsError, setSettingsError] = useState("");
+  const [basisError, setBasisError] = useState("");
+  const error = settingsError || basisError;
+  const [saving, setSaving] = useState(false);
+  const saveInFlight = useRef(false);
   const [saveState, setSaveState] = useState<{ status: "idle" | "saving" | "saved" | "error"; message: string }>({ status: "idle", message: "" });
   const basisVersion = useRef(0);
   const settingsVersion = useRef(0);
@@ -128,16 +133,16 @@ export function Forecast({ id }: { id: string }) {
     setSaved(null); setDrafts(null);
     api<ForecastSettings>(`/api/portfolios/${id}/forecast-settings`).then(next => {
       if (version !== settingsVersion.current) return;
-      setSaved(next); setDrafts(fromSettings(next)); setError("");
-    }).catch((e: Error) => { if (version === settingsVersion.current) setError(e.message); });
+      setSaved(next); setDrafts(fromSettings(next)); setSettingsError("");
+    }).catch((e: Error) => { if (version === settingsVersion.current) setSettingsError(e.message); });
     return () => { settingsVersion.current++; };
   }, [id]);
   useEffect(() => {
     const version = ++basisVersion.current;
     api<ForecastBasis>(`/api/portfolios/${id}/forecast`).then(next => {
       if (version !== basisVersion.current) return;
-      setBasis(next); setError("");
-    }).catch((e: Error) => { if (version === basisVersion.current) setError(e.message); });
+      setBasis(next); setBasisError("");
+    }).catch((e: Error) => { if (version === basisVersion.current) setBasisError(e.message); });
     return () => { basisVersion.current++; };
   }, [id, revision]);
 
@@ -159,7 +164,10 @@ export function Forecast({ id }: { id: string }) {
 
   const edit = (change: (current: Drafts) => Drafts) => { setDrafts(current => current && change(current)); if (saveState.status !== "idle") setSaveState({ status: "idle", message: "" }); };
   const save = async () => {
-    if (!body || invalid) return;
+    // One PUT at a time: an older response must never overwrite newer settings, and edits stay possible meanwhile.
+    if (!body || invalid || saveInFlight.current) return;
+    saveInFlight.current = true;
+    setSaving(true);
     setSaveState({ status: "saving", message: "" });
     try {
       const next = await api<ForecastSettings>(`/api/portfolios/${id}/forecast-settings`, { method: "PUT", body: JSON.stringify(body) });
@@ -169,6 +177,9 @@ export function Forecast({ id }: { id: string }) {
     } catch (e) {
       const fields = e instanceof APIError ? Object.values(e.details?.fields ?? {}) : [];
       setSaveState({ status: "error", message: [(e as Error).message, ...fields].join(" ") });
+    } finally {
+      saveInFlight.current = false;
+      setSaving(false);
     }
   };
 
@@ -206,7 +217,7 @@ export function Forecast({ id }: { id: string }) {
           </fieldset>
         </div>
         <div className="forecast-save">
-          <button type="button" className="primary" data-testid="forecast-save" disabled={!dirty || invalid || saveState.status === "saving"} onClick={() => void save()}>{saveState.status === "saving" ? "Saving…" : "Save"}</button>
+          <button type="button" className="primary" data-testid="forecast-save" disabled={!dirty || invalid || saving} onClick={() => void save()}>{saving ? "Saving…" : "Save"}</button>
           <span className="forecast-save-state" role="status" data-testid="forecast-save-state" data-state={saveState.status === "idle" && dirty ? "unsaved" : saveState.status}>
             {saveState.status === "error" ? <span className="field-error">{saveState.message}</span> : saveState.status === "saved" && !dirty ? "Saved." : dirty ? (invalid ? "Fix the highlighted fields to save." : "Unsaved changes") : ""}
           </span>

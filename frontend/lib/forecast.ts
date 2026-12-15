@@ -157,10 +157,10 @@ export function project(input: ProjectionInput): Projection {
   return { rows, items: included.map(({ instrumentId, ticker, name }) => ({ instrumentId, ticker, name })), excluded, tiles };
 }
 
-/** Chart points: numeric (UTC ms) for plotting only, like the dashboard's chartData. The tooltip total stays a decimal string. */
+/** Chart points: numeric (UTC ms) for plotting only, like the dashboard's chartData. Tooltips read the exact decimal strings from the projection rows via `k`. */
 export function forecastChartData(projection: Projection) {
   return projection.rows.map(row => {
-    const point: Record<string, number | string> = { k: row.k, date: Date.parse(`${row.date}T00:00:00Z`), total: row.total };
+    const point: Record<string, number> = { k: row.k, date: Date.parse(`${row.date}T00:00:00Z`) };
     for (const item of projection.items) point[`i${item.instrumentId}`] = new Decimal(row.values[item.instrumentId]).toNumber();
     return point;
   });

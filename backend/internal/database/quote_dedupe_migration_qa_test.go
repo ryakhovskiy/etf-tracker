@@ -96,13 +96,13 @@ func TestQuoteDedupeMigrationEachFieldAndNullDistinctionsQA(t *testing.T) {
 			if tc.column == "quote_date" {
 				want = []int64{b, last}
 			}
-			if applied, err := provider.Up(ctx); err != nil || len(applied) != 1 || applied[0].Source.Version != 19 {
+			if applied, err := provider.UpTo(ctx, 19); err != nil || len(applied) != 1 || applied[0].Source.Version != 19 {
 				t.Fatalf("migration applied=%v err=%v", applied, err)
 			}
 			if got := qaQuoteIDs(t, s); !reflect.DeepEqual(got, want) {
 				t.Fatalf("migration retained IDs %v, want %v", got, want)
 			}
-			if applied, err := provider.Up(ctx); err != nil || len(applied) != 0 {
+			if applied, err := provider.UpTo(ctx, 19); err != nil || len(applied) != 0 {
 				t.Fatalf("migration reapplied: %v, err=%v", applied, err)
 			}
 		})

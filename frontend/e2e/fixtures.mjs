@@ -28,6 +28,19 @@ export const performance = {
     ],
   },
 };
+const forecastBasis = {
+  asOf: '2026-11-13', invested: '200.00', dividendsReceived: '0.84', dividendsIncomplete: false,
+  items: performance.current.items.map((holding, index) => ({
+    instrumentId: holding.instrumentId, ticker: instruments[index].ticker, name: instruments[index].name,
+    units: holding.units, priceEur: holding.priceEur, priceSource: holding.source,
+    quoteDate: holding.quoteDate, annualDividendPerUnitEur: index === 0 ? '0.4185' : '0.2325',
+  })),
+};
+const forecastSettings = {
+  scenario: 'REALISTIC',
+  rates: { OPTIMISTIC: '7.00', REALISTIC: '5.00', NORMAL: '2.00', PESSIMISTIC: '-3.00' },
+  savings: [],
+};
 function selectedPerformance(url) {
   if (!url.searchParams.has('instrumentIds')) return performance;
   const ids = new Set(url.searchParams.get('instrumentIds').split(',').filter(Boolean).map(Number));
@@ -134,6 +147,8 @@ export async function mockAPI(page, { loggedIn = true, routingContext = page, pr
       if (path === '/api/portfolios/1/items') return json(instruments.map(item => ({ instrumentId: item.id, ticker: item.ticker, name: item.name, isin: item.isin, type: item.type, payDelayDays: 30, latestQuote: { priceEur: item.id === 1 ? '60.0000' : '90.0000', quoteDate: '2026-11-12', provider: 'YAHOO' } })));
       if (path === '/api/portfolios/1/saving-plan') return json(instruments.map(item => ({ instrumentId: item.id, ticker: item.ticker, name: item.name, isin: item.isin, type: item.type, yahooSymbol: item.ticker, defaultAmount: '100.00', defaultPrice: '50.0000', priceSource: 'Last purchase' })));
       if (path === '/api/portfolios/1/dividends') return json(dividends(Number(url.searchParams.get('year') ?? 2026)));
+      if (path === '/api/portfolios/1/forecast') return json(forecastBasis);
+      if (path === '/api/portfolios/1/forecast-settings') return json(forecastSettings);
       if (path === '/api/users/me/csv-settings') return json({ settings, saved: false });
       if (path === '/api/market-data/budget') return json({ globalRemaining: 25, userRemaining: 10, userLimit: 10, nextSlotAt: '', primary: 'YAHOO' });
       if (path.endsWith('/price-fetch/estimate')) return json({ requestsNeeded: 2, fresh: [], noSymbol: [], budget: { globalRemaining: 25, userRemaining: 10, nextSlotAt: '' }, provider: 'YAHOO', yahoo: { requests: 2, remaining: 10, noSymbol: [] }, realtime: { requests: 2, remaining: 10, noSymbol: [] }, eulerpool: { requests: 2, remaining: 10, noIsin: [] } });

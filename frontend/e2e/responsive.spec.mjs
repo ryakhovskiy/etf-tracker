@@ -17,8 +17,9 @@ for (const theme of themes) {
         await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
         await expect(page.getByTestId('theme-trigger')).toBeVisible();
         await page.getByTestId('theme-trigger').click();
-        await expect(page.getByRole('radiogroup', { name: 'Theme', exact: true })).toBeVisible();
-        await expect(page.getByRole('radio')).toHaveCount(6);
+        const themePicker = page.getByRole('radiogroup', { name: 'Theme', exact: true });
+        await expect(themePicker).toBeVisible();
+        await expect(themePicker.getByRole('radio')).toHaveCount(6);
         await page.keyboard.press('Escape');
         await assertNoOverflow(page, `${theme}/${screen.name}`);
         expect(unexpected, 'Every API/auth request must have an explicit fixture').toEqual([]);

@@ -56,7 +56,7 @@ func TestLegacyDatabaseMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version, err := provider.GetDBVersion(ctx); err != nil || version != 19 {
+	if version, err := provider.GetDBVersion(ctx); err != nil || version != 20 {
 		t.Fatalf("version=%d err=%v", version, err)
 	}
 	if applied, err := provider.Up(ctx); err != nil || len(applied) != 0 {
@@ -216,7 +216,7 @@ func TestDedupePriceQuotesMigration(t *testing.T) {
 	}
 	// Fetch times are compared as stored, so the newest row must be the very same row.
 	latestBefore, sumsBefore := snapshot()
-	if applied, err := provider.Up(ctx); err != nil || len(applied) != 1 || applied[0].Source.Version != 19 {
+	if applied, err := provider.UpTo(ctx, 19); err != nil || len(applied) != 1 || applied[0].Source.Version != 19 {
 		t.Fatalf("applied=%v err=%v", applied, err)
 	}
 	rows, err := s.db.Query("SELECT id FROM price_quotes ORDER BY id")

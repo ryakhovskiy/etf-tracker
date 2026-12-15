@@ -19,6 +19,7 @@
 @import "./styles/components/items.css";
 @import "./styles/components/header-search.css";
 @import "./styles/components/dividends.css";
+@import "./styles/components/forecast.css";
 @import "./styles/components/csv-import.css";
 @import "./styles/components/login.css";
 @import "./styles/components/pwa.css";

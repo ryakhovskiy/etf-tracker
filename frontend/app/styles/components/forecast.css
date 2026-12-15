@@ -1,0 +1,51 @@
+/* Forecast: scenario + saving inputs, year tiles, monthly table with a sticky Date column. Colours come from tokens only. */
+.forecast { min-width: 0; display: grid; gap: 16px; }
+.forecast .muted { color: var(--text-muted); }
+.forecast .field-error { color: var(--negative); font-size: 12px; }
+.forecast-notice { margin: 0; }
+
+.forecast-settings { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 16px; align-items: start; }
+.forecast fieldset { min-width: 0; margin: 0; padding: 16px 18px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
+.forecast legend { padding: 0 6px; color: var(--text-muted); font-family: var(--font-mono); font-size: 12px; letter-spacing: var(--label-tracking); text-transform: var(--label-case); }
+.forecast-scenario { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 12px; }
+.forecast-scenario .field-error { grid-column: 1 / -1; margin-bottom: 6px; }
+.forecast-rate { display: flex; align-items: center; gap: 6px; margin: 0; }
+.forecast-rate input { width: 96px; min-height: 40px; text-align: right; }
+.forecast-savings { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 4px 20px; }
+.forecast-savings legend { grid-column: 1 / -1; }
+.forecast-saving { display: grid; grid-template-columns: minmax(0, 1fr) 120px; align-items: center; gap: 2px 12px; padding: 6px 0; }
+.forecast-saving label { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.forecast-saving label i { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+html[data-theme^="tech-"] .forecast-saving label i { border-radius: 2px; }
+.forecast-saving input { min-height: 40px; text-align: right; }
+.forecast-saving small { grid-column: 1 / -1; font-size: 12px; }
+.forecast-saving.is-disabled label { opacity: 0.6; }
+.forecast-save { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.forecast-save-state { font-size: 13px; color: var(--text-muted); }
+
+.forecast-tiles { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 16px; }
+.forecast-tile { padding: 16px 18px; min-width: 0; }
+.forecast-tile h3 { margin: 0 0 10px; font-family: var(--font-figure); font-size: 20px; font-variant-numeric: tabular-nums; }
+.forecast-tile dl { margin: 0; display: grid; gap: 8px; }
+.forecast-tile dl > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; }
+.forecast-tile dt { color: var(--text-muted); font-size: 12px; }
+.forecast-tile dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 550; overflow-wrap: anywhere; }
+
+.forecast-table-scroll { overflow: auto; max-width: 100%; max-height: 70vh; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.forecast-table-scroll:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.forecast-table { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+.forecast-table th, .forecast-table td { padding: 8px 12px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--border); }
+.forecast-table thead th { position: sticky; top: 0; z-index: 2; background: var(--surface-sunken); color: var(--text-muted); font-family: var(--font-mono); font-size: 11px; font-weight: 600; letter-spacing: var(--label-tracking); text-transform: var(--label-case); }
+.forecast-table thead tr:nth-child(2) th { top: 34px; }
+.forecast-table tbody th { font-weight: 500; }
+.forecast-table .sticky-date { position: sticky; left: 0; z-index: 1; text-align: left; background: var(--surface); border-right: 1px solid var(--border-strong); }
+.forecast-table thead .sticky-date { z-index: 3; background: var(--surface-sunken); }
+.forecast-table tbody tr:nth-child(even) td, .forecast-table tbody tr:nth-child(even) th { background: var(--surface-sunken); }
+
+@media (max-width: 900px) { .forecast-settings { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  .forecast fieldset { padding: 12px; }
+  .forecast-saving { grid-template-columns: minmax(0, 1fr) 104px; }
+  .forecast-tiles { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .forecast-table th, .forecast-table td { padding: 8px; }
+}

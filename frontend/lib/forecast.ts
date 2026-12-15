@@ -1,0 +1,179 @@
+// Pure forecast model: types, input parsing and the month-by-month projection.
+// Money is decimal.js only. No TS-only runtime syntax (no enums/namespaces) so Node's strip-types can run it.
+import Decimal from "decimal.js";
+
+Decimal.set({ precision: 40, rounding: Decimal.ROUND_HALF_UP });
+
+export const scenarios = ["OPTIMISTIC", "REALISTIC", "NORMAL", "PESSIMISTIC"] as const;
+export type Scenario = typeof scenarios[number];
+export const scenarioLabels: Record<Scenario, string> = { OPTIMISTIC: "Optimistic", REALISTIC: "Realistic", NORMAL: "Normal", PESSIMISTIC: "Pessimistic" };
+export const defaultRates: Record<Scenario, string> = { OPTIMISTIC: "7.00", REALISTIC: "5.00", NORMAL: "2.00", PESSIMISTIC: "-3.00" };
+export const defaultScenario: Scenario = "REALISTIC";
+export const tileYears = [2031, 2041, 2046, 2051, 2056, 2061, 2065, 2070];
+export const forecastEnd = "2070-12-31";
+export const savingMin = 1;
+export const savingMax = 5000;
+export const rateMin = -50;
+export const rateMax = 50;
+
+export type ForecastItem = {
+  instrumentId: number; ticker: string; name: string; units: string;
+  priceEur: string | null; priceSource: "QUOTE" | "PURCHASE" | "DEFAULT" | null; quoteDate: string | null;
+  annualDividendPerUnitEur: string | null;
+};
+export type ForecastBasis = { asOf: string; invested: string; dividendsReceived: string; dividendsIncomplete: boolean; items: ForecastItem[] };
+export type ForecastSettings = { scenario: Scenario; rates: Record<Scenario, string>; savings: { instrumentId: number; amount: string }[] };
+
+export type Parsed = { value: string | null; error: string | null };
+
+const normalize = (raw: string) => raw.trim().replace(",", ".");
+
+/** A monthly saving: empty or zero means none (value null); otherwise 1.00 to 5000.00 with up to 2 decimals. */
+export function parseSaving(raw: string): Parsed {
+  const text = normalize(raw);
+  if (text === "") return { value: null, error: null };
+  if (!/^\d+(?:\.\d{1,2})?$/.test(text)) return { value: null, error: "Enter an amount with up to 2 decimals." };
+  const d = new Decimal(text);
+  if (d.isZero()) return { value: null, error: null };
+  if (d.lt(savingMin) || d.gt(savingMax)) return { value: null, error: "Enter 0 or an amount from 1,00 to 5.000,00." };
+  return { value: d.toFixed(2), error: null };
+}
+
+/** A growth rate in percent p.a.: -50 to 50 with up to 2 decimals. */
+export function parseRate(raw: string): Parsed {
+  const text = normalize(raw);
+  if (!/^[+-]?\d+(?:\.\d{1,2})?$/.test(text)) return { value: null, error: "Enter a rate with up to 2 decimals." };
+  const d = new Decimal(text);
+  if (d.lt(rateMin) || d.gt(rateMax)) return { value: null, error: "Enter a rate from -50 to 50." };
+  return { value: d.toFixed(2), error: null };
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** start + k calendar months, same day of month clamped to the month's end, always computed from start. */
+export function addMonths(start: string, k: number): string {
+  const [y, m, d] = start.split("-").map(Number);
+  const total = (m - 1) + k;
+  const year = y + Math.floor(total / 12);
+  const month = ((total % 12) + 12) % 12;
+  const last = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return `${year}-${pad(month + 1)}-${pad(Math.min(d, last))}`;
+}
+
+/** The largest k with addMonths(start, k) <= end. */
+export function monthCount(start: string, end = forecastEnd): number {
+  if (start > end) return 0;
+  const [sy, sm] = start.split("-").map(Number), [ey, em] = end.split("-").map(Number);
+  let k = (ey - sy) * 12 + (em - sm);
+  while (k > 0 && addMonths(start, k) > end) k--;
+  return k;
+}
+
+export type ProjectionItem = { instrumentId: number; ticker: string; name: string };
+export type ProjectionRow = {
+  k: number; date: string;
+  prices: Record<number, string>; units: Record<number, string>; values: Record<number, string>;
+  total: string; invested: string; dividends: string;
+};
+export type Tile = { year: number; date: string; invested: string; volume: string; dividends: string; withDividends: string };
+export type Projection = {
+  rows: ProjectionRow[];
+  /** Items that get a chart series and table columns, in basis order. */
+  items: ProjectionItem[];
+  /** Held items without a price, left out of the projection. */
+  excluded: ProjectionItem[];
+  tiles: Tile[];
+};
+
+export type ProjectionInput = {
+  start: string;
+  items: ForecastItem[];
+  /** Scenario growth in percent p.a. */
+  rate: string;
+  /** Monthly saving per instrument id as a decimal string; missing or empty means none. */
+  savings: Record<number, string | null | undefined>;
+  invested: string;
+  dividendsReceived: string;
+  end?: string;
+};
+
+const positive = (raw: string | null | undefined) => {
+  if (raw == null || raw === "") return null;
+  try { const d = new Decimal(raw); return d.gt(0) ? d : null; } catch { return null; }
+};
+
+export function project(input: ProjectionInput): Projection {
+  const r = new Decimal(input.rate).div(1200);
+  const growth = r.add(1);
+  const K = monthCount(input.start, input.end);
+  const included: (ProjectionItem & { price0: Decimal; units0: Decimal; saving: Decimal; yieldYear: Decimal })[] = [];
+  const excluded: ProjectionItem[] = [];
+  for (const item of input.items) {
+    const meta = { instrumentId: item.instrumentId, ticker: item.ticker, name: item.name };
+    const units0 = positive(item.units) ?? new Decimal(0);
+    const price0 = positive(item.priceEur);
+    if (!price0) { if (units0.gt(0)) excluded.push(meta); continue; }
+    const saving = positive(input.savings[item.instrumentId]) ?? new Decimal(0);
+    if (units0.isZero() && saving.isZero()) continue;
+    let dividend = new Decimal(0);
+    try { if (item.annualDividendPerUnitEur) dividend = new Decimal(item.annualDividendPerUnitEur); } catch { /* null counts as 0 */ }
+    included.push({ ...meta, price0, units0, saving, yieldYear: dividend.div(price0) });
+  }
+  const monthlySaving = included.reduce((sum, item) => sum.add(item.saving), new Decimal(0));
+  let prices = included.map(item => item.price0);
+  let held = included.map(item => item.units0);
+  let dividends = new Decimal(input.dividendsReceived);
+  const invested0 = new Decimal(input.invested);
+  const rows: ProjectionRow[] = [];
+  for (let k = 0; k <= K; k++) {
+    if (k > 0) {
+      const nextPrices = prices.map(price => price.mul(growth));
+      included.forEach((item, i) => { dividends = dividends.add(held[i].mul(nextPrices[i]).mul(item.yieldYear).div(12)); });
+      prices = nextPrices;
+      held = held.map((units, i) => units.add(included[i].saving.div(prices[i])));
+    }
+    const row: ProjectionRow = { k, date: addMonths(input.start, k), prices: {}, units: {}, values: {}, total: "0", invested: "0", dividends: "0" };
+    let total = new Decimal(0);
+    included.forEach((item, i) => {
+      const value = held[i].mul(prices[i]);
+      total = total.add(value);
+      row.prices[item.instrumentId] = prices[i].toFixed();
+      row.units[item.instrumentId] = held[i].toFixed();
+      row.values[item.instrumentId] = value.toFixed();
+    });
+    row.total = total.toFixed();
+    row.invested = invested0.add(monthlySaving.mul(k)).toFixed();
+    row.dividends = dividends.toFixed();
+    rows.push(row);
+  }
+  const startYear = Number(input.start.slice(0, 4));
+  const tiles: Tile[] = [];
+  for (const year of tileYears) {
+    if (year <= startYear) continue;
+    const row = rows.filter(candidate => candidate.date.startsWith(`${year}-`)).at(-1);
+    if (!row) continue;
+    tiles.push({ year, date: row.date, invested: row.invested, volume: row.total, dividends: row.dividends, withDividends: new Decimal(row.total).add(row.dividends).toFixed() });
+  }
+  return { rows, items: included.map(({ instrumentId, ticker, name }) => ({ instrumentId, ticker, name })), excluded, tiles };
+}
+
+/** Chart points: numeric (UTC ms) for plotting only, like the dashboard's chartData. The tooltip total stays a decimal string. */
+export function forecastChartData(projection: Projection) {
+  return projection.rows.map(row => {
+    const point: Record<string, number | string> = { k: row.k, date: Date.parse(`${row.date}T00:00:00Z`), total: row.total };
+    for (const item of projection.items) point[`i${item.instrumentId}`] = new Decimal(row.values[item.instrumentId]).toNumber();
+    return point;
+  });
+}
+
+/** Builds the PUT body: empty and zero savings are omitted, savings of unknown instruments are dropped. */
+export function settingsBody(scenario: Scenario, rates: Record<Scenario, string>, savings: Record<number, string>, instrumentIds: number[]): ForecastSettings {
+  const out: ForecastSettings["savings"] = [];
+  for (const id of instrumentIds) {
+    const parsed = parseSaving(savings[id] ?? "");
+    if (parsed.value) out.push({ instrumentId: id, amount: parsed.value });
+  }
+  const normalized = { ...rates };
+  for (const s of scenarios) normalized[s] = parseRate(rates[s]).value ?? rates[s];
+  return { scenario, rates: normalized, savings: out };
+}

@@ -1,0 +1,262 @@
+"use client";
+import Link from "next/link";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import Decimal from "decimal.js";
+import { api, APIError } from "../lib/api";
+import { chartTickLabel, type ChartRange } from "../lib/chart-range";
+import { instrumentColor } from "../lib/colors";
+import {
+  defaultRates, forecastChartData, forecastEnd, parseRate, parseSaving, project, scenarioLabels, scenarios, settingsBody,
+  type ForecastBasis, type ForecastSettings, type Projection, type Scenario,
+} from "../lib/forecast";
+import { axisEuro, dateLabel } from "../lib/performance";
+import { euro, units } from "../lib/transactions";
+import { ChartShell } from "./chart-shell";
+import { usePortfolioUpdates } from "./portfolio-updates";
+import { PageSize } from "./table-controls";
+
+const periodKey = "holdings:forecast-period";
+/** Settings are shown with a decimal comma. */
+const show = (value: string) => value.replace(".", ",");
+type Drafts = { scenario: Scenario; rates: Record<Scenario, string>; savings: Record<number, string> };
+const fromSettings = (settings: ForecastSettings): Drafts => ({
+  scenario: settings.scenario,
+  rates: Object.fromEntries(scenarios.map(s => [s, show(settings.rates[s] ?? defaultRates[s])])) as Record<Scenario, string>,
+  savings: Object.fromEntries(settings.savings.map(s => [s.instrumentId, show(s.amount)])),
+});
+const dayTime = (date: string) => Date.parse(`${date}T00:00:00Z`);
+
+function ForecastTooltip({ projection, k, items }: { projection: Projection; k: number; items: Projection["items"] }) {
+  const row = projection.rows[k];
+  if (!row) return null;
+  const shown = items;
+  const total = shown.reduce((sum, item) => sum.add(row.values[item.instrumentId]), new Decimal(0));
+  return <div className="chart-tooltip" data-testid="forecast-tooltip">
+    <strong>{dateLabel(row.date)}</strong>
+    {shown.map(item => <p key={item.instrumentId}><i style={{ background: instrumentColor(item.instrumentId) }} />{item.name}: {euro(row.values[item.instrumentId])}</p>)}
+    <p><strong>Total: {euro(total.toFixed())}</strong></p>
+  </div>;
+}
+
+function ForecastPlot({ projection, visible, data, domain, dragging }: { projection: Projection; visible: Projection["items"]; data: ReturnType<typeof forecastChartData>; domain: ChartRange; dragging: boolean }) {
+  return <AreaChart data={data} margin={{ top: 30, right: 30, bottom: 10, left: 0 }}>
+    <CartesianGrid strokeDasharray="3 3" vertical={false} />
+    <XAxis minTickGap={32} tickMargin={10} tick={{ fontSize: 12 }} dataKey="date" type="number" scale="time" domain={domain} allowDataOverflow
+      tickFormatter={value => chartTickLabel(value, domain)} />
+    <YAxis width="auto" tickFormatter={axisEuro} />
+    <Tooltip active={dragging ? false : undefined} content={({ active, payload, label }) => active && payload?.length && Number(label) >= domain[0] && Number(label) <= domain[1] ? <ForecastTooltip projection={projection} k={Number(payload[0].payload.k)} items={visible} /> : null} />
+    {visible.map(item => <Area key={item.instrumentId} dataKey={`i${item.instrumentId}`} name={item.name} stackId="forecast" type="linear"
+      stroke={instrumentColor(item.instrumentId)} fill={instrumentColor(item.instrumentId)} fillOpacity={0.65} isAnimationActive={false} />)}
+  </AreaChart>;
+}
+
+function ForecastChart({ projection, start }: { projection: Projection; start: string }) {
+  const [hidden, setHidden] = useState<number[]>([]);
+  const data = useMemo(() => forecastChartData(projection), [projection]);
+  const bounds: ChartRange = [dayTime(start), dayTime(forecastEnd)];
+  // Hidden ids can outlive their series (a saving set back to zero), so everything renders from the current visible list.
+  const visible = projection.items.filter(item => !hidden.includes(item.instrumentId));
+  const toggle = (id: number) => setHidden(current => current.includes(id) ? current.filter(value => value !== id) : [...current, id]);
+  return <div data-testid="forecast-chart"><ChartShell title="Projected portfolio value" bounds={bounds} plotLabel="Forecast chart" helpId="forecast-chart-help" defaultPeriod="max" storageKey={periodKey} footer={<>
+    <p className="chart-interaction-hint">Toggle tickers to update the chart only.</p>
+    <div className="chart-legend" role="group" aria-label="Chart tickers">{projection.items.map(item => <button key={item.instrumentId} type="button" aria-pressed={!hidden.includes(item.instrumentId)} onClick={() => toggle(item.instrumentId)}><i style={{ background: instrumentColor(item.instrumentId) }} /><span>{item.name}</span></button>)}</div>
+  </>}>
+    {({ range, dragging }) => visible.length
+      ? <ResponsiveContainer width="100%" height={340}><ForecastPlot projection={projection} visible={visible} data={data} domain={range} dragging={dragging} /></ResponsiveContainer>
+      : <div className="chart-empty" role="status">No tickers selected. Use the legend to show a ticker.</div>}
+  </ChartShell></div>;
+}
+const MemoChart = memo(ForecastChart);
+
+const Tiles = memo(function Tiles({ projection }: { projection: Projection }) {
+  return <ul className="forecast-tiles" aria-label="Projection by year">{projection.tiles.map(tile => <li key={tile.year} className="tile forecast-tile" data-testid={`forecast-tile-${tile.year}`}>
+    <h3>{tile.year}</h3>
+    <dl>
+      <div data-field="invested"><dt>Total invested</dt><dd>{euro(tile.invested)}</dd></div>
+      <div data-field="volume"><dt>Total volume</dt><dd>{euro(tile.volume)}</dd></div>
+      <div data-field="dividends"><dt>Total dividends</dt><dd>{euro(tile.dividends)}</dd></div>
+      <div data-field="with-dividends"><dt>Total with dividends</dt><dd><strong>{euro(tile.withDividends)}</strong></dd></div>
+    </dl>
+  </li>)}</ul>;
+});
+
+const ForecastTable = memo(function ForecastTable({ projection }: { projection: Projection }) {
+  const [pageSize, setPageSize] = useState(50);
+  const [page, setPage] = useState(1);
+  const pages = Math.max(1, Math.ceil(projection.rows.length / pageSize));
+  const current = Math.min(page, pages);
+  const rows = projection.rows.slice((current - 1) * pageSize, current * pageSize);
+  return <section aria-label="Monthly projection">
+    <div className="table-toolbar"><PageSize value={pageSize} onChange={value => { setPageSize(value); setPage(1); }} /></div>
+    <div className="forecast-table-scroll" tabIndex={0} role="region" aria-label="Monthly projection table">
+      <table className="forecast-table" data-testid="forecast-table">
+        <colgroup><col /></colgroup>
+        {projection.items.map(item => <colgroup key={item.instrumentId} span={3} />)}
+        <colgroup><col /></colgroup>
+        <thead>
+          <tr><th scope="col" rowSpan={2} className="sticky-date">Date</th>{projection.items.map(item => <th scope="colgroup" colSpan={3} key={item.instrumentId} title={item.name}>{item.ticker}</th>)}<th scope="col" rowSpan={2}>Total €</th></tr>
+          <tr>{projection.items.flatMap(item => ["Price €", "Units", "Value €"].map(label => <th scope="col" key={`${item.instrumentId}${label}`}>{label}</th>))}</tr>
+        </thead>
+        <tbody>{rows.map(row => <tr key={row.k} data-testid="forecast-row">
+          <th scope="row" className="sticky-date">{dateLabel(row.date)}</th>
+          {projection.items.flatMap(item => [
+            <td key={`${item.instrumentId}p`}>{euro(row.prices[item.instrumentId])}</td>,
+            <td key={`${item.instrumentId}u`}>{units(row.units[item.instrumentId])}</td>,
+            <td key={`${item.instrumentId}v`}>{euro(row.values[item.instrumentId])}</td>,
+          ])}
+          <td><strong>{euro(row.total)}</strong></td>
+        </tr>)}</tbody>
+      </table>
+    </div>
+    <div className="pagination">
+      <button disabled={current === 1} onClick={() => setPage(current - 1)}>Previous</button>
+      <span>Page {current} of {pages}</span>
+      <button disabled={current >= pages} onClick={() => setPage(current + 1)}>Next</button>
+    </div>
+  </section>;
+});
+
+export function Forecast({ id }: { id: string }) {
+  const { revision, activeTab, dividendSyncs } = usePortfolioUpdates();
+  const [basis, setBasis] = useState<ForecastBasis | null>(null);
+  const [saved, setSaved] = useState<ForecastSettings | null>(null);
+  const [drafts, setDrafts] = useState<Drafts | null>(null);
+  // Each request owns its error, so one succeeding never hides the other's failure.
+  const [settingsError, setSettingsError] = useState("");
+  const [basisError, setBasisError] = useState("");
+  const error = settingsError || basisError;
+  const [saving, setSaving] = useState(false);
+  const saveInFlight = useRef(false);
+  const [saveState, setSaveState] = useState<{ status: "idle" | "saving" | "saved" | "error"; message: string }>({ status: "idle", message: "" });
+  // Bumped to reload the basis (tab activation, Retry) and the settings (Retry only), never the drafts.
+  const [basisRefresh, setBasisRefresh] = useState(0);
+  const [settingsRetry, setSettingsRetry] = useState(0);
+  const basisVersion = useRef(0);
+  const settingsVersion = useRef(0);
+
+  // The settings load once per portfolio, so edits survive tab switches and basis refreshes.
+  useEffect(() => {
+    const version = ++settingsVersion.current;
+    setSaved(null); setDrafts(null);
+    api<ForecastSettings>(`/api/portfolios/${id}/forecast-settings`).then(next => {
+      if (version !== settingsVersion.current) return;
+      setSaved(next); setDrafts(fromSettings(next)); setSettingsError("");
+    }).catch((e: Error) => { if (version === settingsVersion.current) setSettingsError(e.message); });
+    return () => { settingsVersion.current++; };
+  }, [id, settingsRetry]);
+  // A dividend sync finishes on the Dividends tab; coming back to Forecast refreshes the basis (drafts stay).
+  const lastTab = useRef(activeTab);
+  useEffect(() => {
+    if (activeTab === "forecast" && lastTab.current !== "forecast") setBasisRefresh(value => value + 1);
+    lastTab.current = activeTab;
+  }, [activeTab]);
+  useEffect(() => {
+    const version = ++basisVersion.current;
+    api<ForecastBasis>(`/api/portfolios/${id}/forecast`).then(next => {
+      if (version !== basisVersion.current) return;
+      setBasis(next); setBasisError("");
+      // A removed item's saving must not come back if the same instrument id is added again.
+      const present = new Set(next.items.map(item => item.instrumentId));
+      setDrafts(current => current && { ...current, savings: Object.fromEntries(Object.entries(current.savings).filter(([key]) => present.has(Number(key)))) });
+      setSaved(current => current && { ...current, savings: current.savings.filter(item => present.has(item.instrumentId)) });
+    }).catch((e: Error) => { if (version === basisVersion.current) setBasisError(e.message); });
+    return () => { basisVersion.current++; };
+  }, [id, revision, basisRefresh, dividendSyncs]);
+
+  const instrumentIds = useMemo(() => basis?.items.map(item => item.instrumentId) ?? [], [basis]);
+  const priced = useMemo(() => new Set(basis?.items.filter(item => item.priceEur !== null).map(item => item.instrumentId)), [basis]);
+  // Inputs of unpriced items are disabled: they are not validated, and their last saved amount is kept in the PUT until a quote returns.
+  const effectiveSavings = useMemo(() => {
+    const kept = Object.fromEntries((saved?.savings ?? []).map(item => [item.instrumentId, item.amount]));
+    return Object.fromEntries(instrumentIds.map(itemId => [itemId, priced.has(itemId) ? drafts?.savings[itemId] ?? "" : kept[itemId] ?? ""]));
+  }, [instrumentIds, priced, drafts, saved]);
+  const savingErrors = useMemo(() => Object.fromEntries(instrumentIds.map(itemId => [itemId, priced.has(itemId) ? parseSaving(drafts?.savings[itemId] ?? "").error : null])), [instrumentIds, priced, drafts]);
+  const rateErrors = useMemo(() => Object.fromEntries(scenarios.map(s => [s, drafts ? parseRate(drafts.rates[s]).error : null])) as Record<Scenario, string | null>, [drafts]);
+  const invalid = Object.values(savingErrors).some(Boolean) || Object.values(rateErrors).some(Boolean);
+  const body = useMemo(() => drafts ? settingsBody(drafts.scenario, drafts.rates, effectiveSavings, instrumentIds) : null, [drafts, effectiveSavings, instrumentIds]);
+  const savedBody = useMemo(() => saved ? settingsBody(saved.scenario, saved.rates, Object.fromEntries(saved.savings.map(s => [s.instrumentId, s.amount])), instrumentIds) : null, [saved, instrumentIds]);
+  const dirty = !!body && !!savedBody && JSON.stringify(body) !== JSON.stringify(savedBody);
+
+  const rate = drafts ? parseRate(drafts.rates[drafts.scenario]).value : null;
+  const savingsKey = useMemo(() => JSON.stringify(body?.savings ?? []), [body]);
+  const liveProjection = useMemo(() => {
+    if (!basis || rate === null) return null;
+    const savings = Object.fromEntries((JSON.parse(savingsKey) as { instrumentId: number; amount: string }[]).map(s => [s.instrumentId, s.amount]));
+    return project({ start: basis.asOf, items: basis.items, rate, savings, invested: basis.invested, dividendsReceived: basis.dividendsReceived });
+  }, [basis, rate, savingsKey]);
+  const projection = liveProjection;
+
+  const edit = (change: (current: Drafts) => Drafts) => { setDrafts(current => current && change(current)); if (saveState.status !== "idle") setSaveState({ status: "idle", message: "" }); };
+  const save = async () => {
+    // One PUT at a time: an older response must never overwrite newer settings, and edits stay possible meanwhile.
+    if (!body || invalid || saveInFlight.current) return;
+    saveInFlight.current = true;
+    setSaving(true);
+    setSaveState({ status: "saving", message: "" });
+    try {
+      const next = await api<ForecastSettings>(`/api/portfolios/${id}/forecast-settings`, { method: "PUT", body: JSON.stringify(body) });
+      // Drafts stay as typed: edits made while the request was in flight must survive. Dirtiness compares normalised values.
+      setSaved(next);
+      setSaveState({ status: "saved", message: "Saved." });
+    } catch (e) {
+      const fields = e instanceof APIError ? Object.values(e.details?.fields ?? {}) : [];
+      setSaveState({ status: "error", message: [(e as Error).message, ...fields].join(" ") });
+    } finally {
+      saveInFlight.current = false;
+      setSaving(false);
+    }
+  };
+
+  const incompleteDividends = !!basis && (basis.dividendsIncomplete || basis.items.some(item => item.annualDividendPerUnitEur === null));
+  return <section className="forecast" aria-busy={(!basis || !drafts) && !error} data-testid="forecast">
+    {error && <p className="error" role="alert">{error}</p>}
+    {!basis || !drafts ? (error
+      ? <p><button type="button" data-testid="forecast-retry" onClick={() => { setSettingsError(""); setBasisError(""); if (!drafts) setSettingsRetry(value => value + 1); if (!basis) setBasisRefresh(value => value + 1); }}>Retry</button></p>
+      : <p>Loading forecast…</p>)
+      : !basis.items.length ? <p>No items yet. <Link href={`/portfolios/${id}/items`}>Manage items</Link></p>
+      : <>
+        <h2>Projection</h2>
+        {incompleteDividends && <p className="hint forecast-notice" role="status" data-testid="forecast-dividend-notice">Dividend figures may be incomplete. <Link href={`/portfolios/${id}/dividends`}>Sync dividends</Link></p>}
+        <div className="forecast-settings">
+          <fieldset className="forecast-scenarios" data-testid="forecast-scenarios">
+            <legend>Scenario · growth p.a.</legend>
+            {scenarios.map(s => <div key={s} className="forecast-scenario">
+              <label className="forecast-radio"><input type="radio" name={`forecast-scenario-${id}`} value={s} data-testid={`forecast-scenario-${s}`} checked={drafts.scenario === s} onChange={() => edit(d => ({ ...d, scenario: s }))} />{scenarioLabels[s]}</label>
+              <label className="forecast-rate"><span className="sr-only">{scenarioLabels[s]} growth rate in percent per year</span>
+                <input inputMode="decimal" autoComplete="off" data-testid={`forecast-rate-${s}`} value={drafts.rates[s]} aria-invalid={!!rateErrors[s]} aria-describedby={rateErrors[s] ? `forecast-rate-error-${s}` : undefined} onChange={event => edit(d => ({ ...d, rates: { ...d.rates, [s]: event.target.value } }))} /> %</label>
+              {rateErrors[s] && <small className="field-error" id={`forecast-rate-error-${s}`} role="alert">{rateErrors[s]}</small>}
+            </div>)}
+          </fieldset>
+          <fieldset className="forecast-savings" data-testid="forecast-savings">
+            <legend>Monthly saving per ticker (€)</legend>
+            {basis.items.map(item => {
+              const noPrice = item.priceEur === null;
+              return <div key={item.instrumentId} className={`forecast-saving${noPrice ? " is-disabled" : ""}`} data-testid={`forecast-saving-row-${item.instrumentId}`}>
+                <label htmlFor={`forecast-saving-${item.instrumentId}`}><i style={{ background: instrumentColor(item.instrumentId) }} /><strong>{item.ticker}</strong> <span className="muted">{item.name}</span></label>
+                <input id={`forecast-saving-${item.instrumentId}`} inputMode="decimal" autoComplete="off" placeholder="0,00" disabled={noPrice} data-testid={`forecast-saving-${item.instrumentId}`}
+                  value={noPrice ? "" : drafts.savings[item.instrumentId] ?? ""} aria-invalid={!!savingErrors[item.instrumentId]} aria-describedby={`forecast-saving-note-${item.instrumentId}`}
+                  onChange={event => edit(d => ({ ...d, savings: { ...d.savings, [item.instrumentId]: event.target.value } }))} />
+                <small id={`forecast-saving-note-${item.instrumentId}`} className={savingErrors[item.instrumentId] ? "field-error" : "muted"} role={savingErrors[item.instrumentId] ? "alert" : undefined}>
+                  {noPrice ? "No price" : savingErrors[item.instrumentId] ?? `${euro(item.priceEur!)} per unit`}</small>
+              </div>;
+            })}
+          </fieldset>
+        </div>
+        <div className="forecast-save">
+          <button type="button" className="primary" data-testid="forecast-save" disabled={!dirty || invalid || saving} onClick={() => void save()}>{saving ? "Saving…" : "Save"}</button>
+          <span className="forecast-save-state" role="status" data-testid="forecast-save-state" data-state={saveState.status === "idle" && dirty ? "unsaved" : saveState.status}>
+            {saveState.status === "error" ? <span className="field-error">{saveState.message}</span> : saveState.status === "saved" && !dirty ? "Saved." : dirty ? (invalid ? "Fix the highlighted fields to save." : "Unsaved changes") : ""}
+          </span>
+        </div>
+        {projection?.excluded.map(item => <p key={item.instrumentId} className="hint forecast-notice" role="status" data-testid="forecast-excluded">No price for {item.ticker}: excluded</p>)}
+        {!projection ? <p className="field-error" role="alert">Enter a valid rate for {scenarioLabels[drafts.scenario]} to see the projection.</p>
+          : !projection.items.length ? <p role="status" data-testid="forecast-empty">Nothing to project yet. Enter a monthly saving for a ticker above.</p>
+          : <>
+            <MemoChart projection={projection} start={basis.asOf} />
+            <Tiles projection={projection} />
+            <ForecastTable projection={projection} />
+          </>}
+      </>}
+  </section>;
+}

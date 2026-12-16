@@ -11,26 +11,30 @@ export type ChartShellView = { range: ChartRange; bounds: ChartRange; dragging: 
  * arrow keys, +/−, Home). The plot itself comes from `children`; `summary` renders between the heading
  * and the navigation and `footer` below the plot. The chosen preset is stored under the shared period key.
  */
-export function ChartShell({ title, bounds, plotLabel, helpId, summary, footer, children }: {
+export function ChartShell({ title, bounds, plotLabel, helpId, summary, footer, defaultPeriod = 12, storageKey = chartPeriodStorageKey, children }: {
   title: ReactNode;
   bounds: ChartRange;
   plotLabel: string;
   helpId: string;
   summary?: (view: ChartShellView) => ReactNode;
   footer?: ReactNode;
+  /** The period used until the user picks one. Defaults to the last 12 months. */
+  defaultPeriod?: ChartPreset;
+  /** Where the chosen period is remembered. Defaults to the key shared by the portfolio and ticker charts. */
+  storageKey?: string;
   children: (view: ChartShellView) => ReactNode;
 }) {
- const [view, setView] = useState<{ period: ChartPeriod; range: ChartRange | null }>({ period: 12, range: null });
+ const [view, setView] = useState<{ period: ChartPeriod; range: ChartRange | null }>({ period: defaultPeriod, range: null });
  useEffect(() => {
   try {
-   const period = parseChartPreset(window.localStorage.getItem(chartPeriodStorageKey));
+   const period = parseChartPreset(window.localStorage.getItem(storageKey));
    if (period !== null) setView({ period, range: null });
   } catch { /* Use the default when browser storage is unavailable. */ }
  }, []);
  const selectPeriod = (period: ChartPreset) => {
   setView({ period, range: null });
   // Custom zoom/pan ranges never replace the last explicitly selected preset.
-  try { window.localStorage.setItem(chartPeriodStorageKey, String(period)); } catch { /* The current view still works without storage. */ }
+  try { window.localStorage.setItem(storageKey, String(period)); } catch { /* The current view still works without storage. */ }
  };
  const range = view.range ? clampChartRange(view.range, bounds) : periodChartRange(bounds, view.period);
  const [dragging, setDragging] = useState(false);

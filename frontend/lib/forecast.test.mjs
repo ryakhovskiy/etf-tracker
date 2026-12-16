@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import Decimal from 'decimal.js';
+import { addMonths, monthCount, project } from './forecast.ts';
+
+const instrument = (instrumentId, overrides = {}) => ({
+  instrumentId, ticker: `T${instrumentId}`, name: `Ticker ${instrumentId}`, units: '2.000000',
+  priceEur: '120.0000', priceSource: 'QUOTE', quoteDate: '2026-12-14',
+  annualDividendPerUnitEur: '12.0000', ...overrides,
+});
+const inputs = {
+  start: '2026-12-15', items: [instrument(1)], rate: '5', savings: { 1: '30.00' },
+  invested: '67.89', dividendsReceived: '11.23',
+};
+
+test('today uses existing units and no purchase; month 1 buys at the grown price', () => {
+  const { rows } = project(inputs);
+  assert.deepEqual(rows[0], {
+    k: 0, date: '2026-12-15', prices: { 1: '120' }, units: { 1: '2' }, values: { 1: '240' },
+    total: '240', invested: '67.89', dividends: '11.23',
+  });
+
+  const month1 = rows[1];
+  // Price = 120 × (1 + 5/1200) = 120.5; units = 2 + 30/120.5 = 542/241.
+  assert.equal(month1.prices[1], '120.5');
+  assert.equal(month1.units[1], '2.248962655601659751037344398340248962656');
+  // Value = 2 × 120.5 + 30; invested = 67.89 + 30.
+  assert.equal(month1.values[1], '271');
+  assert.equal(month1.total, '271');
+  assert.equal(month1.invested, '97.89');
+  // History + 2 × 120.5 × (12/120) / 12 = 11.23 + 241/120.
+  assert.equal(month1.dividends, '13.23833333333333333333333333333333333333');
+});
+
+test('zero, negative and boundary rates compound over consecutive months', () => {
+  // With no saving, the price is 120 × (1 + g/1200)^k and units remain 2.
+  for (const [rate, expectedPrices, expectedTotals] of [
+    ['0', ['120.000000', '120.000000'], ['240.000000', '240.000000']],
+    ['-3', ['119.700000', '119.400750'], ['239.400000', '238.801500']],
+    ['-50', ['115.000000', '110.208333'], ['230.000000', '220.416667']],
+    ['50', ['125.000000', '130.208333'], ['250.000000', '260.416667']],
+  ]) {
+    const { rows } = project({ ...inputs, rate, savings: {}, end: '2027-02-15' });
+    const months = rows.slice(1);
+    assert.deepEqual(months.map(row => new Decimal(row.prices[1]).toFixed(6)), expectedPrices, rate);
+    assert.deepEqual(months.map(row => new Decimal(row.total).toFixed(6)), expectedTotals, rate);
+    assert.deepEqual(months.map(row => row.units[1]), ['2', '2'], rate);
+    assert.deepEqual(months.map(row => row.invested), ['67.89', '67.89'], rate);
+  }
+});
+
+test('savings activate unheld priced items; unpriced and inactive items never enter totals', () => {
+  const { rows, items, excluded } = project({
+    ...inputs, rate: '0', savings: { 2: '20', 3: '0', 4: '500', 5: '400', 6: '10' },
+    items: [
+      instrument(1),
+      instrument(2, { units: '0', priceEur: '80', annualDividendPerUnitEur: '8' }),
+      instrument(3, { units: '0' }),
+      instrument(4, { priceEur: null, priceSource: null }),
+      instrument(5, { units: '0', priceEur: null, priceSource: null }),
+      instrument(6, { units: '0', priceEur: '40', annualDividendPerUnitEur: null }),
+    ],
+    end: '2027-02-15',
+  });
+  assert.deepEqual(items.map(item => item.instrumentId), [1, 2, 6]);
+  assert.deepEqual(excluded.map(item => item.instrumentId), [4]);
+  assert.deepEqual(rows[0].values, { 1: '240', 2: '0', 6: '0' });
+  // Month 1: both newcomers buy 1/4 unit. Month 2: both buy another 1/4.
+  assert.deepEqual(rows[1].units, { 1: '2', 2: '0.25', 6: '0.25' });
+  assert.deepEqual(rows[2].units, { 1: '2', 2: '0.5', 6: '0.5' });
+  assert.deepEqual(rows[2].values, { 1: '240', 2: '40', 6: '20' });
+  assert.deepEqual(rows.map(row => row.total), ['240', '270', '300']);
+  // Only 20 + 10 count towards the monthly savings.
+  assert.deepEqual(rows.map(row => row.invested), ['67.89', '97.89', '127.89']);
+  // Held item pays 2 × 12 / 12 each month; newcomer 2 first pays in month 2
+  // at 0.25 × 8/12. Null D pays zero. None of the cash purchases new units.
+  assert.deepEqual(rows.map(row => row.dividends), [
+    '11.23', '13.23', '15.39666666666666666666666666666666666667',
+  ]);
+});
+
+test('calendar rows derive from the original day and stop at December 2070', () => {
+  // (2070 − 2026) × 12 = 528 full months from December to December.
+  assert.equal(monthCount('2026-12-15'), 528);
+  const { rows } = project(inputs);
+  assert.equal(rows.length, 529);
+  assert.equal(rows.at(-1).date, '2070-12-15');
+  assert.ok(addMonths('2026-12-15', 529) > '2070-12-31');
+  assert.deepEqual([0, 1, 2, 3].map(k => addMonths('2026-01-31', k)), [
+    '2026-01-31', '2026-02-28', '2026-03-31', '2026-04-30',
+  ]);
+  assert.equal(addMonths('2024-01-31', 1), '2024-02-29');
+  assert.deepEqual([1, 12, 13, 48].map(k => addMonths('2024-02-29', k)), [
+    '2024-03-29', '2025-02-28', '2025-03-29', '2028-02-29',
+  ]);
+  assert.equal(project({ ...inputs, start: '2070-01-31' }).rows.at(-1).date, '2070-12-31');
+});
+
+test('tiles show the December row of each future milestone', () => {
+  const { tiles } = project({ ...inputs, rate: '0' });
+  // k is the number of months since Dec 2026. Flat price gives volume 240 + 30k,
+  // invested 67.89 + 30k, and dividends 11.23 + 2k + (1/4) × k(k−1)/2.
+  assert.deepEqual(tiles.map(tile => [tile.year, tile.date, tile.invested, tile.volume, tile.dividends, tile.withDividends]), [
+    [2031, '2031-12-15', '1867.89', '2040', '573.73', '2613.73'],
+    [2041, '2041-12-15', '5467.89', '5640', '4398.73', '10038.73'],
+    [2046, '2046-12-15', '7267.89', '7440', '7661.23', '15101.23'],
+    [2051, '2051-12-15', '9067.89', '9240', '11823.73', '21063.73'],
+    [2056, '2056-12-15', '10867.89', '11040', '16886.23', '27926.23'],
+    [2061, '2061-12-15', '12667.89', '12840', '22848.73', '35688.73'],
+    [2065, '2065-12-15', '14107.89', '14280', '28266.73', '42546.73'],
+    [2070, '2070-12-15', '15907.89', '16080', '35849.23', '51929.23'],
+  ]);
+  assert.deepEqual(project({ ...inputs, start: '2046-01-31' }).tiles.map(tile => tile.year), [
+    2051, 2056, 2061, 2065, 2070,
+  ]);
+  assert.deepEqual(project({ ...inputs, start: '2070-01-31' }).tiles, []);
+});
+
+test('after 528 months the projection retains fractional units and decimal precision', () => {
+  const { rows, tiles } = project({ ...inputs, rate: '12' });
+  const last = rows.at(-1);
+  // Independent closed forms evaluated with Python Decimal at 100 digits, compared as exact
+  // 30-place strings to allow for the final digits of repeated 40-digit arithmetic.
+  // x = 1.01, k = 528. P = 120x^k; U = 2 + (30/120)(1−x^−k)/(x−1).
+  // V = 240x^k + 30(x^k−1)/(x−1).
+  // Each dividend = xV_(j−1)/120, so sum the geometric series and add 11.23.
+  const exact = value => new Decimal(value).toFixed(30);
+  assert.deepEqual([
+    exact(last.prices[1]), exact(last.units[1]), exact(last.total),
+    exact(last.dividends), exact(tiles.at(-1).withDividends), last.invested,
+  ], [
+    '22954.434776157027065648840011885827',
+    '26.869306300536046030677728593120',
+    '616769.738956239730772518680320917322',
+    '505591.760288168440066869889270105413',
+    '1122361.499244408170839388569591022735',
+    '15907.89',
+  ]);
+});

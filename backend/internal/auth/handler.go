@@ -133,6 +133,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	h.registerFavoriteRoutes(mux)
 	h.registerTickerChartRoutes(mux)
 	h.registerDividendRoutes(mux)
+	h.registerForecastRoutes(mux)
 	mux.HandleFunc("GET /auth/google", h.googleLogin)
 	mux.HandleFunc("GET /auth/google/callback", h.googleCallback)
 	mux.HandleFunc("GET /auth/me", h.me)

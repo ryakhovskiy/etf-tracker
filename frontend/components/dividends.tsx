@@ -86,7 +86,7 @@ function SkeletonGrid() {
 }
 
 export function Dividends({ id }: { id: string }) {
-  const { activeTab, revision } = usePortfolioUpdates();
+  const { activeTab, revision, dividendsSynced } = usePortfolioUpdates();
   const active = activeTab === "dividends";
   const router = useRouter();
   const params = useSearchParams();
@@ -168,6 +168,8 @@ export function Dividends({ id }: { id: string }) {
     const finish = async () => {
       setJobId(null);
       if (yearRef.current !== null) await load(yearRef.current);
+      // The sync stored new dividend data; tell views that read it (Forecast), even if the user has already left this tab.
+      dividendsSynced();
     };
     const stop = pollJob<DividendSyncJob>(`/api/dividend-sync-jobs/${jobId}`, {
       onJob: async next => {

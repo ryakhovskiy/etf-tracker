@@ -4,6 +4,8 @@ import (
 	"context"
 	"math/big"
 	"time"
+
+	"holdings/backend/internal/marketdata"
 )
 
 // Valuation contains cent-rounded EUR figures. A zero investment has no percentage.
@@ -61,6 +63,38 @@ func (s *Store) HoldingsValues(ctx context.Context, user string, id int64) (map[
 	return out, nil
 }
 
+// currentItem values a held position at its latest quote, or at its latest
+// purchase price when that is newer or there is no quote. The quote is returned
+// only when it was used. Value is left empty.
+func (s *Store) currentItem(ctx context.Context, id int64, units *big.Rat, purchase TransactionRow) (CurrentItem, *marketdata.Quote, error) {
+	q, err := scanQuote(s.db.QueryRowContext(ctx, "SELECT "+quoteColumns+" FROM price_quotes WHERE instrument_id=? ORDER BY quote_date DESC,fetched_at DESC,id DESC LIMIT 1", id))
+	if err != nil {
+		return CurrentItem{}, nil, err
+	}
+	item := CurrentItem{InstrumentID: id, Units: units.FloatString(6), PriceEUR: purchase.Price, Source: "PURCHASE"}
+	if q != nil && q.QuoteDate >= purchase.Date {
+		item.Source, item.PriceEUR, item.QuoteDate, item.Provider = "QUOTE", q.Price, q.QuoteDate, q.Provider
+		if q.FXRate != "" {
+			rate, date := q.FXRate, q.FXRateDate
+			item.FXRate, item.FXRateDate = &rate, &date
+		}
+		return item, q, nil
+	}
+	if q != nil {
+		item.Reason = "PURCHASE_NEWER"
+		return item, nil, nil
+	}
+	var symbol string
+	if err := s.db.QueryRowContext(ctx, "SELECT COALESCE(av_symbol,'') FROM instruments WHERE id=?", id).Scan(&symbol); err != nil {
+		return item, nil, err
+	}
+	item.Reason = "NO_QUOTE"
+	if symbol == "" {
+		item.Reason = "NO_SYMBOL"
+	}
+	return item, nil, nil
+}
+
 func (s *Store) currentValuation(ctx context.Context, lines []TransactionRow, p Performance) (*CurrentValuation, error) {
 	latest := map[int64]TransactionRow{}
 	// transactionRows is sorted by trade date, creation time, transaction ID and line ID.
@@ -76,19 +110,12 @@ func (s *Store) currentValuation(ctx context.Context, lines []TransactionRow, p 
 		if held.Sign() <= 0 {
 			continue
 		}
-		purchase := latest[id]
-		q, err := scanQuote(s.db.QueryRowContext(ctx, "SELECT "+quoteColumns+" FROM price_quotes WHERE instrument_id=? ORDER BY quote_date DESC,fetched_at DESC,id DESC LIMIT 1", id))
+		units := new(big.Rat).SetFrac(held, big.NewInt(1000000))
+		item, q, err := s.currentItem(ctx, id, units, latest[id])
 		if err != nil {
 			return nil, err
 		}
-		units := new(big.Rat).SetFrac(held, big.NewInt(1000000))
-		item := CurrentItem{InstrumentID: id, Units: units.FloatString(6), PriceEUR: purchase.Price, Source: "PURCHASE"}
-		if q != nil && q.QuoteDate >= purchase.Date {
-			item.Source, item.PriceEUR, item.QuoteDate, item.Provider = "QUOTE", q.Price, q.QuoteDate, q.Provider
-			if q.FXRate != "" {
-				rate, date := q.FXRate, q.FXRateDate
-				item.FXRate, item.FXRateDate = &rate, &date
-			}
+		if q != nil {
 			hasQuote = true
 			if out.AsOfFrom == "" || q.QuoteDate < out.AsOfFrom {
 				out.AsOfFrom = q.QuoteDate
@@ -101,18 +128,6 @@ func (s *Store) currentValuation(ctx context.Context, lines []TransactionRow, p 
 			}
 		} else {
 			out.Partial = true
-			if q != nil {
-				item.Reason = "PURCHASE_NEWER"
-			} else {
-				var symbol string
-				if err := s.db.QueryRowContext(ctx, "SELECT COALESCE(av_symbol,'') FROM instruments WHERE id=?", id).Scan(&symbol); err != nil {
-					return nil, err
-				}
-				item.Reason = "NO_QUOTE"
-				if symbol == "" {
-					item.Reason = "NO_SYMBOL"
-				}
-			}
 		}
 		price, _ := new(big.Rat).SetString(item.PriceEUR)
 		value := new(big.Rat).Mul(units, price)

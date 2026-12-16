@@ -4,7 +4,7 @@ import { csvFile, portfolio } from './fixtures.mjs';
 export const screens = [
   { name: 'login', path: '/', loggedIn: false },
   { name: 'portfolios', path: '/' },
-  ...['dashboard', 'transactions', 'dividends', 'import', 'items'].map(tab => ({ name: tab, path: `/portfolios/1/${tab}` })),
+  ...['dashboard', 'transactions', 'dividends', 'import', 'items', 'forecast'].map(tab => ({ name: tab, path: `/portfolios/1/${tab}` })),
 ];
 
 export async function ready(page, name) {
@@ -54,6 +54,11 @@ export async function ready(page, name) {
       }
     }
     if (name === 'items') await expect(page.getByLabel('Pay-date delay for HMWO.L in days')).toHaveValue('30');
+    if (name === 'forecast') {
+      await expect(page.getByRole('heading', { name: 'Projection', exact: true })).toBeVisible();
+      await expect(page.getByRole('combobox', { name: 'Chart time period' })).toHaveValue('max');
+      await expect(page.getByTestId('forecast-row').first().getByRole('cell').last()).toHaveText('210,00 €');
+    }
   }
   await page.evaluate(() => document.fonts.ready);
 }

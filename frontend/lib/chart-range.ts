@@ -40,3 +40,8 @@ export function zoomChartRange(range: ChartRange, bounds: ChartRange, factor: nu
  const start = range[0] + (range[1] - range[0] - width) * fraction;
  return clampChartRange([start, start + width], bounds);
 }
+
+/** Tick label for a UTC time axis: month and year, with the day when the visible range is shorter than 90 days. */
+export function chartTickLabel(value: number, domain: ChartRange) {
+ return new Date(value).toLocaleDateString("de-DE", { ...(domain[1] - domain[0] < 90 * chartDay ? { day: "2-digit" as const } : {}), month: "short", year: "2-digit", timeZone: "UTC" });
+}

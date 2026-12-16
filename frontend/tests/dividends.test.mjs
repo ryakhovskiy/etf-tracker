@@ -267,7 +267,7 @@ test('skeleton cards while loading; the tab sits between Transactions and Import
  const view = render(React.createElement(AppRouterContext.Provider, { value: router }, React.createElement(RouterContext.Provider, { value: router },
   React.createElement(PathnameContext.Provider, { value: '/portfolios/1/dividends' }, React.createElement(PortfolioWorkspace, { portfolio })))));
  const tabs = [...view.container.querySelectorAll('.portfolio-tabs a')].map(a => a.textContent);
- assert.deepEqual(tabs, ['Dashboard', 'Transactions', 'Dividends', 'Import/Export', 'Manage items']);
+ assert.deepEqual(tabs, ['Dashboard', 'Transactions', 'Dividends', 'Import/Export', 'Manage items', 'Forecast']);
  assert.equal(screen.getByRole('link', { name: 'Dividends' }).getAttribute('aria-current'), 'page');
  const panel = view.container.querySelector('[aria-label="Dividends view"]');
  assert.equal(panel.hidden, false);

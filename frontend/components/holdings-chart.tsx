@@ -2,7 +2,7 @@
 import { AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid, ResponsiveContainer, ReferenceLine } from "recharts";
 import { chartData, euro, today, type Performance } from "../lib/transactions";
 import { axisEuro, dateLabel, quoteDates } from "../lib/performance";
-import { chartDay, type ChartRange } from "../lib/chart-range";
+import { chartDay, chartTickLabel, type ChartRange } from "../lib/chart-range";
 import { ChartShell } from "./chart-shell";
 
 import { instrumentColor } from "../lib/colors";
@@ -32,7 +32,7 @@ export function HoldingsPlot({ performance, domain, dragging = false }: { perfor
  const current = performance.current;
  return <AreaChart data={holdingsPlotData(performance, domain[1])} margin={{ top: 30, right: 30, bottom: 10, left: 0 }}>
    <CartesianGrid strokeDasharray="3 3" vertical={false}/>
-   <XAxis minTickGap={32} tickMargin={10} tick={{fontSize:12}} dataKey="date" type="number" scale="time" domain={domain} allowDataOverflow tickFormatter={value => new Date(value).toLocaleDateString("de-DE", { ...(domain[1] - domain[0] < 90 * chartDay ? { day: "2-digit" as const } : {}), month: "short", year: "2-digit", timeZone: "UTC" })}/>
+   <XAxis minTickGap={32} tickMargin={10} tick={{fontSize:12}} dataKey="date" type="number" scale="time" domain={domain} allowDataOverflow tickFormatter={value => chartTickLabel(value, domain)}/>
    {/* Recharts measures the rendered tick text and reserves its widest width. */}
    <YAxis width="auto" tickFormatter={axisEuro}/>
    <Tooltip active={dragging ? false : undefined} content={({ active, payload, label }) => active && payload?.length && Number(label) >= domain[0] && Number(label) <= domain[1] ? <HoldingsTooltip performance={performance} date={Number(payload[0].payload.sourceDate ?? label)} current={!!payload[0].payload.isCurrent} total={String(payload[0].payload.total)}/> : null}/>

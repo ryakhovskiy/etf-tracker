@@ -301,23 +301,19 @@ func planDividends(snap DividendSnapshot, year int, today string) []plannedDivid
 	return out
 }
 
-// BuildDividendCalendar computes the 12 months of a year: payments in the month
-// of their estimated pay-date, ex-date markers in the month of the ex-date.
-// Actual events use the units held before the ex-date and the ECB rate of the
-// pay-date (latest rate while it is in the future); forecasts come from the last
-// 365 days and use current units and the latest rate. Sync is not filled.
-func BuildDividendCalendar(snap DividendSnapshot, year int, today string, rates FXRates) DividendCalendar {
-	planned := planDividends(snap, year, today)
-	// One rates call per currency, covering every date it needs.
+type fxResult struct {
+	rates map[string]*marketdata.FXRate
+	err   error
+}
+
+// loadFX fetches the rates every non-EUR planned entry needs: one rates call per
+// currency, covering every date it needs.
+func loadFX(planned []plannedDividend, rates FXRates) map[string]fxResult {
 	dates := map[string][]string{}
 	for _, p := range planned {
 		if p.currency != "EUR" {
 			dates[p.currency] = append(dates[p.currency], p.fxDate)
 		}
-	}
-	type result struct {
-		rates map[string]*marketdata.FXRate
-		err   error
 	}
 	currencies := make([]string, 0, len(dates))
 	for c := range dates {
@@ -326,21 +322,52 @@ func BuildDividendCalendar(snap DividendSnapshot, year int, today string, rates 
 	sort.Strings(currencies)
 	// The currencies are independent, so a cold cache costs one round trip, not one
 	// per currency. Each goroutine writes its own slot.
-	results := make([]result, len(currencies))
+	results := make([]fxResult, len(currencies))
 	var wg sync.WaitGroup
 	for i, c := range currencies {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			r, err := rates(c, dates[c])
-			results[i] = result{r, err}
+			results[i] = fxResult{r, err}
 		}()
 	}
 	wg.Wait()
-	loaded := make(map[string]result, len(currencies))
+	loaded := make(map[string]fxResult, len(currencies))
 	for i, c := range currencies {
 		loaded[c] = results[i]
 	}
+	return loaded
+}
+
+// perUnitEUR converts the per-unit amount to EUR. A nil warning means the value
+// is valid; fx is nil for EUR payments.
+func (p plannedDividend) perUnitEUR(loaded map[string]fxResult) (perUnit *big.Rat, fx *marketdata.FXRate, warning *string) {
+	amount := new(big.Rat).SetFrac(big.NewInt(p.amountE6), big.NewInt(1000000))
+	perUnit = new(big.Rat).Quo(amount, new(big.Rat).SetInt64(p.divisor))
+	if p.currency == "EUR" {
+		return perUnit, nil, nil
+	}
+	r := loaded[p.currency]
+	fx = r.rates[p.fxDate]
+	switch {
+	case errors.Is(r.err, marketdata.ErrFXUnsupported):
+		return perUnit, nil, ptr(WarningFXUnsupported)
+	case fx == nil:
+		return perUnit, nil, ptr(WarningFXUnavailable)
+	}
+	perUnit.Mul(perUnit, new(big.Rat).SetFrac(big.NewInt(fx.Rate), big.NewInt(100000000)))
+	return perUnit, fx, nil
+}
+
+// BuildDividendCalendar computes the 12 months of a year: payments in the month
+// of their estimated pay-date, ex-date markers in the month of the ex-date.
+// Actual events use the units held before the ex-date and the ECB rate of the
+// pay-date (latest rate while it is in the future); forecasts come from the last
+// 365 days and use current units and the latest rate. Sync is not filled.
+func BuildDividendCalendar(snap DividendSnapshot, year int, today string, rates FXRates) DividendCalendar {
+	planned := planDividends(snap, year, today)
+	loaded := loadFX(planned, rates)
 	hundred := big.NewRat(100, 1)
 	received, expected := new(big.Rat), new(big.Rat)
 	cal := DividendCalendar{Year: year, Bounds: snap.Bounds(today), Months: make([]DividendMonth, 12)}
@@ -356,20 +383,12 @@ func BuildDividendCalendar(snap DividendSnapshot, year int, today string, rates 
 			ratio := new(big.Rat).Quo(amount, new(big.Rat).SetFrac(big.NewInt(p.closeE4), big.NewInt(10000)))
 			e.YieldPct = ptr(money(ratio.Mul(ratio, hundred)))
 		}
-		perUnit := new(big.Rat).Quo(amount, new(big.Rat).SetInt64(p.divisor))
-		ok := true
-		if p.currency != "EUR" {
-			r := loaded[p.currency]
-			fx := r.rates[p.fxDate]
-			switch {
-			case errors.Is(r.err, marketdata.ErrFXUnsupported):
-				e.Warning, ok = ptr(WarningFXUnsupported), false
-			case fx == nil:
-				e.Warning, ok = ptr(WarningFXUnavailable), false
-			default:
-				perUnit.Mul(perUnit, new(big.Rat).SetFrac(big.NewInt(fx.Rate), big.NewInt(100000000)))
-				e.FXRate, e.FXRateDate = ptr(marketdata.Fixed(fx.Rate, 8)), ptr(fx.Date)
-			}
+		perUnit, fx, warning := p.perUnitEUR(loaded)
+		ok := warning == nil
+		if warning != nil {
+			e.Warning = warning
+		} else if fx != nil {
+			e.FXRate, e.FXRateDate = ptr(marketdata.Fixed(fx.Rate, 8)), ptr(fx.Date)
 		}
 		total := new(big.Rat)
 		switch {

@@ -233,9 +233,7 @@ test('hiding a ticker keeps the 2041 dividend total on the half-cent rounding bo
   });
 });
 
-test('the 2041 dividend tile matches the standalone projection of two visible tickers', {
-  skip: 'Multiple visible dividends can round down by one cent',
-}, () => {
+test('the 2041 dividend tile matches the standalone projection of two visible tickers', () => {
   const holding = { units: '1', priceEur: '12', invested: '12.00', dividendsReceived: '0.00' };
   const items = ['0.0000', '0.0200', '0.0400'].map((annualDividendPerUnitEur, i) =>
     instrument(i + 1, { ...holding, annualDividendPerUnitEur }));

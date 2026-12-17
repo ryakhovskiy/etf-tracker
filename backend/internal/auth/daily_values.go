@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"sync"
 
@@ -44,13 +45,27 @@ type dailyValueResult struct {
 func (h *Handler) dailyValuesOf(ctx context.Context, user string, p database.HeldPosition, today, yesterday, target string) dailyValueResult {
 	res := dailyValueResult{item: dailyValueItem{InstrumentID: p.InstrumentID, From: p.LastPurchase, Points: []dailyValuePoint{}}}
 	from := addDays(p.LastPurchase, 1)
-	// Nothing to ask for unless a weekday lies in [from, yesterday].
-	if from > yesterday || !hasWeekday(from, addDays(yesterday, 1)) {
+	// Nothing to read when no day lies between the last purchase and yesterday.
+	if from > yesterday {
 		return res
 	}
-	stored, yahooErr, err := h.chartHistory(ctx, user, p.InstrumentID, from, yesterday, today, target)
+	var stored []database.HistoryPoint
+	var yahooErr, err error
+	if hasWeekday(from, addDays(yesterday, 1)) {
+		stored, yahooErr, err = h.chartHistory(ctx, user, p.InstrumentID, from, yesterday, today, target)
+	} else {
+		// Only a weekend lies in between: report any close already stored for it, but
+		// do not ask Yahoo, which would be a request per dashboard visit for nothing.
+		stored, err = h.store.History(ctx, p.InstrumentID, marketdata.ProviderYahoo, from, yesterday)
+	}
 	if err != nil {
 		res.err = err
+		return res
+	}
+	// A failure to cache the resolved symbol is our store failing, not Yahoo.
+	var symbolStore *symbolStoreError
+	if errors.As(yahooErr, &symbolStore) {
+		res.err = symbolStore.err
 		return res
 	}
 	// A title Yahoo has no data for is incomplete data too, so it warns like trouble.

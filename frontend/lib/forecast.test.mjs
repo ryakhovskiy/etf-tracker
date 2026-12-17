@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Decimal from 'decimal.js';
-import { addMonths, monthCount, project } from './forecast.ts';
+import { addMonths, formatForecastUnits, monthCount, project } from './forecast.ts';
 
 const instrument = (instrumentId, overrides = {}) => ({
   instrumentId, ticker: `T${instrumentId}`, name: `Ticker ${instrumentId}`, units: '2.000000',
@@ -12,6 +12,29 @@ const inputs = {
   start: '2026-12-15', items: [instrument(1)], rate: '5', savings: { 1: '30.00' },
   invested: '67.89', dividendsReceived: '11.23',
 };
+
+test('formats forecast units with German separators and half-up rounding from the exact value', () => {
+  for (const [value, expected] of [
+    ['0', '0,0'],
+    ['0.04', '0,0'],
+    ['0.05', '0,1'],
+    ['0.3', '0,3'],
+    ['2', '2,0'],
+    ['2.248962655601659751037344398340248962656', '2,2'],
+    ['999.94', '999,9'],
+    ['999.9499999999999999999999999999999999999', '999,9'],
+    ['999.95', '1.000'],
+    ['1000', '1.000'],
+    ['1000.49', '1.000'],
+    ['1000.499999999999999999999999999999999999', '1.000'],
+    ['1000.5', '1.001'],
+    ['12345.6', '12.346'],
+    ['1234567.8', '1.234.568'],
+    ['123456789012345678901234567890.5', '123.456.789.012.345.678.901.234.567.891'],
+  ]) {
+    assert.equal(formatForecastUnits(value), expected, value);
+  }
+});
 
 test('today uses existing units and no purchase; month 1 buys at the grown price', () => {
   const { rows } = project(inputs);

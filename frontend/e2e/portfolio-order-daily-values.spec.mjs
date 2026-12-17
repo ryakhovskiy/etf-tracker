@@ -29,11 +29,25 @@ async function mockOrder(page) {
   return saves;
 }
 
-async function mouseDragFirstCard(page) {
+async function dragFirstCard(page, touch = false) {
   const source = cardLinks(page).first();
   await source.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
   const from = position(await source.boundingBox());
   const to = position(await cardLinks(page).nth(1).boundingBox());
+  if (touch) {
+    const client = await page.context().newCDPSession(page);
+    try {
+      await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...from, id: 1 }] });
+      await expect(page.getByText(/Picked up portfolio .*Position 1 of 3/)).toBeAttached();
+      for (let step = 1; step <= 10; step++) {
+        await client.send('Input.dispatchTouchEvent', {
+          type: 'touchMove', touchPoints: [{ x: from.x + (to.x - from.x) * step / 10, y: from.y + (to.y - from.y) * step / 10, id: 1 }],
+        });
+      }
+      await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    } finally { await client.detach(); }
+    return;
+  }
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
   await expect(page.getByText(/Picked up portfolio .*Position 1 of 3/)).toBeAttached();
@@ -66,7 +80,7 @@ async function setTheme(page, theme) {
 }
 
 for (const theme of themes) {
-  test(`${theme} portfolio cards reorder by mouse and keyboard, persist, and open by click`, async ({ page }) => {
+  test(`${theme} portfolio cards reorder by mouse and keyboard, persist, and open normally`, async ({ page }, testInfo) => {
     await setTheme(page, theme);
     const unexpected = await mockAPI(page);
     const saves = await mockOrder(page);
@@ -75,7 +89,7 @@ for (const theme of themes) {
     await ready(page, 'portfolios');
     await expectOrder(page, [1, 2, 3]);
     await assertNoOverflow(page, `${theme} portfolio grid`);
-    await mouseDragFirstCard(page);
+    await dragFirstCard(page);
     await expectOrder(page, [2, 1, 3]);
     await expect.poll(() => saves).toEqual([[2, 1, 3]]);
     await expect(page).toHaveURL(/\/$/);
@@ -90,13 +104,16 @@ for (const theme of themes) {
     await page.keyboard.press('Space');
     await expectOrder(page, [1, 2, 3]);
     await expect.poll(() => saves).toEqual([[2, 1, 3], [1, 2, 3]]);
-    await page.getByRole('link', { name: new RegExp(portfolio.name) }).click();
+    const open = page.getByRole('link', { name: new RegExp(portfolio.name) });
+    if (testInfo.project.use.hasTouch) await open.tap();
+    else await open.click();
+    await expect(page).toHaveURL(/\/portfolios\/1\/dashboard$/, { timeout: 20000 });
     await ready(page, 'dashboard');
     expect(unexpected).toEqual([]);
     expect(errors).toEqual([]);
   });
 
-  test(`${theme} daily market values and final quote appear in both chart modes`, async ({ page }) => {
+  test(`${theme} daily market values and final quote appear in both chart modes`, async ({ page }, testInfo) => {
     await setTheme(page, theme);
     const unexpected = await mockAPI(page);
     const errors = captureBrowserErrors(page);
@@ -132,7 +149,10 @@ for (const theme of themes) {
     await expect(plot.getByText('Current', { exact: true })).toBeVisible();
     await expect(plot.locator('circle.current-value-dot')).toHaveCount(2);
     const legend = page.getByRole('group', { name: 'Chart positions' });
-    await legend.getByRole('button', { name: 'Apple Inc.' }).click();
+    const apple = legend.getByRole('button', { name: 'Apple Inc.' });
+    if (testInfo.project.use.hasTouch) await apple.tap();
+    else await apple.click();
+    await expect(apple).toHaveAttribute('aria-pressed', 'false');
     await expect(plot.locator('circle.current-value-dot')).toHaveCount(1);
     expect(dailyRequests).toBe(1);
     expect(unexpected).toEqual([]);
@@ -140,7 +160,7 @@ for (const theme of themes) {
   });
 }
 
-test('a quick touch swipe on a narrow portfolio page scrolls without sorting', async ({ page }) => {
+test('a quick touch swipe scrolls and a native touch long press sorts narrow portfolio cards', async ({ page }) => {
   test.skip(page.viewportSize().width !== 360, 'The narrow touch project exercises this gesture.');
   const unexpected = await mockAPI(page);
   const saves = await mockOrder(page);
@@ -150,5 +170,9 @@ test('a quick touch swipe on a narrow portfolio page scrolls without sorting', a
   await expectOrder(page, [1, 2, 3]);
   await expect(page).toHaveURL(/\/$/);
   expect(saves).toEqual([]);
+  await dragFirstCard(page, true);
+  await expectOrder(page, [2, 1, 3]);
+  await expect.poll(() => saves).toEqual([[2, 1, 3]]);
+  await expect(page).toHaveURL(/\/$/);
   expect(unexpected).toEqual([]);
 });

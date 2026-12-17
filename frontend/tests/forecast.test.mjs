@@ -52,6 +52,7 @@ const edit = (name, value) => fireEvent.change(screen.getByRole('textbox', { nam
 const table = () => within(screen.getByRole('table'));
 const totals = () => table().getAllByRole('row').slice(2, 4)
   .map(row => text(within(row).getAllByRole('cell').at(-1)));
+const headerRows = () => [...screen.getByRole('table').tHead.rows].map(row => [...row.cells].map(text));
 const tile = year => screen.getByRole('heading', { name: String(year), exact: true }).closest('li');
 const tileValues = year => [...tile(year).querySelectorAll('dd')].map(text);
 
@@ -210,7 +211,7 @@ test('tiles show only future years and complete dividend data needs no notice', 
   assert.equal(screen.queryByText(/Dividend figures may be incomplete/) === null, true);
 });
 
-test('the chart starts at Max regardless of dashboard storage and legend toggles leave table and tiles intact', async t => {
+test('the chart starts at Max regardless of dashboard storage and retains independent range controls', async t => {
   window.localStorage.setItem(chartPeriodStorageKey, '3');
   fetchForecast(t, { data: { ...basis, items: [item, { ...unheld, units: '1' }] } });
   mountForecast();
@@ -220,14 +221,6 @@ test('the chart starts at Max regardless of dashboard storage and legend toggles
   const span = () => text(chart.getByLabelText('Visible chart period'));
   assert.equal(period.value, 'max');
   assert.equal(span(), '15.12.2026 – 31.12.2070');
-  const baseline = totals();
-  const year = tileValues(2031);
-  const alpha = chart.getByRole('button', { name: 'Alpha' });
-  assert.equal(alpha.getAttribute('aria-pressed'), 'true');
-  fireEvent.click(alpha);
-  assert.equal(alpha.getAttribute('aria-pressed'), 'false');
-  assert.deepEqual(totals(), baseline);
-  assert.deepEqual(tileValues(2031), year);
   fireEvent.click(chart.getByRole('button', { name: 'Zoom in' }));
   assert.equal(period.value, 'custom');
   const zoomed = span();
@@ -236,6 +229,125 @@ test('the chart starts at Max regardless of dashboard storage and legend toggles
   fireEvent.change(period, { target: { value: '6' } });
   assert.equal(period.value, '6');
   assert.equal(window.localStorage.getItem(chartPeriodStorageKey), '3');
+});
+
+test('the legend updates the ticker groups, row totals and all four tile figures and restores them on reselect', async t => {
+  fetchForecast(t, {
+    data: { ...basis, items: [
+      { ...item, invested: '60.00', dividendsReceived: '11.23' },
+      { ...unheld, units: '1', invested: '7.89', dividendsReceived: '0.00' },
+    ] },
+    settings: { ...defaults, rates: { ...defaults.rates, REALISTIC: '0.00' }, savings: [{ instrumentId: 1, amount: '30.00' }] },
+  });
+  mountForecast();
+  await ready();
+  const legend = within(screen.getByRole('group', { name: 'Chart tickers' }));
+  const alpha = legend.getByRole('button', { name: 'Alpha' });
+  const beta = legend.getByRole('button', { name: 'Beta' });
+  assert.ok(screen.getByText('Toggle tickers to update the chart, tiles and table.'));
+  assert.equal(alpha.getAttribute('aria-pressed'), 'true');
+  const allHeaders = [['Date', 'ALP', 'BET', 'Total €'], ['Price €', 'Units', 'Value €', 'Price €', 'Units', 'Value €']];
+  const allTotals = ['320,00 €', '350,00 €'];
+  const allTiles = ['1.867,89 €', '2.120,00 €', '573,73 €', '2.693,73 €'];
+  assert.deepEqual(headerRows(), allHeaders);
+  assert.deepEqual(totals(), allTotals);
+  assert.deepEqual(tileValues(2031), allTiles);
+
+  fireEvent.click(alpha);
+  assert.equal(alpha.getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(headerRows(), [['Date', 'BET', 'Total €'], ['Price €', 'Units', 'Value €']]);
+  assert.deepEqual(totals(), ['80,00 €', '80,00 €']);
+  assert.deepEqual(tileValues(2031), ['7,89 €', '80,00 €', '0,00 €', '80,00 €']);
+  const firstRow = screen.getAllByTestId('forecast-row')[0];
+  assert.deepEqual(within(firstRow).getAllByRole('cell').map(text), ['80,00 €', '1,0', '80,00 €', '80,00 €']);
+
+  fireEvent.click(beta);
+  assert.equal(text(screen.getByTestId('forecast-no-tickers')), 'No tickers selected. Use the legend to show a ticker.');
+  assert.equal(text(screen.getByTestId('forecast-no-tickers-table')), 'No tickers selected. Use the legend to show a ticker.');
+  assert.equal(screen.queryAllByRole('table').length, 0);
+  assert.equal(screen.queryAllByRole('list', { name: 'Projection by year' }).length, 0);
+
+  fireEvent.click(alpha);
+  assert.deepEqual(headerRows(), [['Date', 'ALP', 'Total €'], ['Price €', 'Units', 'Value €']]);
+  assert.deepEqual(totals(), ['240,00 €', '270,00 €']);
+  fireEvent.click(beta);
+  assert.deepEqual(headerRows(), allHeaders);
+  assert.deepEqual(totals(), allTotals);
+  assert.deepEqual(tileValues(2031), allTiles);
+});
+
+test('column controls apply across ticker groups, keep one data column and reset the original table', async t => {
+  fetchForecast(t, { data: { ...basis, items: [item, { ...unheld, units: '1' }] } });
+  mountForecast();
+  await ready();
+  const control = screen.getByTestId('forecast-columns');
+  control.querySelector('summary').click();
+  assert.equal(control.open, true);
+  const checkbox = (key, name) => {
+    const input = within(control).getByRole('checkbox', { name, exact: true });
+    assert.equal(input.dataset.testid, `forecast-column-${key}`);
+    return input;
+  };
+  const price = checkbox('price', 'Price €');
+  const units = checkbox('units', 'Units');
+  const value = checkbox('value', 'Value €');
+  const total = checkbox('total', 'Total €');
+  const firstRow = () => [...screen.getAllByTestId('forecast-row')[0].cells].map(text);
+  const spans = () => {
+    const element = screen.getByRole('table');
+    return {
+      headers: [...element.tHead.rows[0].cells].map(cell => cell.colSpan),
+      columns: [...element.querySelectorAll('colgroup')].map(group => group.span),
+    };
+  };
+  for (const input of [price, units, value, total]) assert.equal(input.checked, true);
+  const original = firstRow();
+  assert.deepEqual(spans(), { headers: [1, 3, 3, 1], columns: [1, 3, 3, 1] });
+
+  fireEvent.click(units);
+  assert.deepEqual(headerRows(), [['Date', 'ALP', 'BET', 'Total €'], ['Price €', 'Value €', 'Price €', 'Value €']]);
+  assert.deepEqual(spans(), { headers: [1, 2, 2, 1], columns: [1, 2, 2, 1] });
+  assert.deepEqual(firstRow(), [original[0], '120,00 €', '240,00 €', '80,00 €', '80,00 €', '320,00 €']);
+
+  fireEvent.click(total);
+  assert.deepEqual(headerRows(), [['Date', 'ALP', 'BET'], ['Price €', 'Value €', 'Price €', 'Value €']]);
+  assert.deepEqual(firstRow(), [original[0], '120,00 €', '240,00 €', '80,00 €', '80,00 €']);
+  fireEvent.click(price);
+  assert.deepEqual(spans(), { headers: [1, 1, 1], columns: [1, 1, 1] });
+  assert.deepEqual(headerRows(), [['Date', 'ALP', 'BET'], ['Value €', 'Value €']]);
+  assert.deepEqual(firstRow(), [original[0], '240,00 €', '80,00 €']);
+  assert.equal(value.disabled, true);
+  value.click();
+  assert.equal(value.checked, true);
+
+  fireEvent.click(total);
+  assert.equal(value.disabled, false);
+  fireEvent.click(value);
+  assert.equal(total.disabled, true);
+  assert.deepEqual(headerRows(), [['Date', 'Total €']]);
+  assert.deepEqual(spans(), { headers: [1, 1], columns: [1, 1] });
+  assert.deepEqual(firstRow(), [original[0], '320,00 €']);
+  fireEvent.click(within(control).getByRole('button', { name: 'Reset columns' }));
+  for (const input of [price, units, value, total]) assert.equal(input.checked, true);
+  assert.deepEqual(spans(), { headers: [1, 3, 3, 1], columns: [1, 3, 3, 1] });
+  assert.deepEqual(firstRow(), original);
+});
+
+test('ticker tint markers span only each group’s headers and body cells', async t => {
+  fetchForecast(t, { data: { ...basis, items: [item, { ...unheld, units: '1' }] } });
+  mountForecast();
+  await ready();
+  const [groups, columns] = screen.getByRole('table').tHead.rows;
+  const tint = cell => [...cell.classList].find(name => /^forecast-s\d+$/u.test(name)) ?? null;
+  const [date, alpha, beta, total] = [...groups.cells].map(tint);
+  assert.equal(date, null);
+  assert.equal(total, null);
+  assert.ok(alpha && beta && alpha !== beta);
+  assert.deepEqual([...columns.cells].map(tint), [alpha, alpha, alpha, beta, beta, beta]);
+  const firstRows = screen.getAllByTestId('forecast-row').slice(0, 2);
+  for (const row of firstRows) {
+    assert.deepEqual([...row.cells].map(tint), [null, alpha, alpha, alpha, beta, beta, beta, null]);
+  }
 });
 
 test('edits made during a settings save remain in the draft when the previous save completes', async t => {

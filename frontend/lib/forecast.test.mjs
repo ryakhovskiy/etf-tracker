@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Decimal from 'decimal.js';
-import { addMonths, formatForecastUnits, monthCount, project } from './forecast.ts';
+import { addMonths, formatForecastUnits, monthCount, project, visibleProjection } from './forecast.ts';
+import { euro } from './transactions.ts';
 
 const instrument = (instrumentId, overrides = {}) => ({
   instrumentId, ticker: `T${instrumentId}`, name: `Ticker ${instrumentId}`, units: '2.000000',
@@ -159,4 +160,87 @@ test('after 528 months the projection retains fractional units and decimal preci
     '1122361.499244408170839388569591022735',
     '15907.89',
   ]);
+});
+
+test('visible forecast totals subtract each hidden ticker’s exact history, savings and simulated dividends', () => {
+  const projection = project({
+    start: '2030-12-15', end: '2031-12-15', rate: '0',
+    invested: '70.11', dividendsReceived: '3.03', savings: { 2: '6.00', 4: '50.00' },
+    items: [
+      instrument(1, { units: '3', priceEur: '12.004', annualDividendPerUnitEur: '12.004', invested: '10.11', dividendsReceived: '1.02' }),
+      instrument(2, { units: '0', priceEur: '12', annualDividendPerUnitEur: '12', invested: '0.00', dividendsReceived: '0.00' }),
+      instrument(3, { units: '1', priceEur: '12.004', annualDividendPerUnitEur: '0', invested: '40.00', dividendsReceived: '0.00' }),
+      instrument(4, { priceEur: null, invested: '20.00', dividendsReceived: '2.01' }),
+    ],
+  });
+  const summary = view => view.rows.slice(0, 3).map(row => [row.total, row.invested, row.dividends]);
+  const tile = (invested, volume, dividends, withDividends) => [
+    { year: 2031, date: '2031-12-15', invested, volume, dividends, withDividends },
+  ];
+
+  // The unpriced holding stays in the historical basis. Saving #2 first earns
+  // dividends in month 2: its monthly dividend is (k - 1) × 0.50.
+  const all = visibleProjection(projection, []);
+  assert.deepEqual(all.rows, projection.rows);
+  assert.deepEqual(all.tiles, projection.tiles);
+  assert.deepEqual(summary(all), [['48.016', '70.11', '3.03'], ['54.016', '76.11', '6.031'], ['60.016', '82.11', '9.532']]);
+  assert.deepEqual(all.tiles, tile('142.11', '120.016', '72.042', '192.058'));
+
+  const withoutHeld = visibleProjection(projection, [1]);
+  assert.deepEqual(withoutHeld.items.map(item => item.instrumentId), [2, 3]);
+  assert.deepEqual(summary(withoutHeld), [['12.004', '60', '2.01'], ['18.004', '66', '2.01'], ['24.004', '72', '2.51']]);
+  assert.deepEqual(withoutHeld.tiles, tile('132', '84.004', '35.01', '119.014'));
+
+  const withoutSaving = visibleProjection(projection, [2]);
+  assert.deepEqual(summary(withoutSaving), [['48.016', '70.11', '3.03'], ['48.016', '70.11', '6.031'], ['48.016', '70.11', '9.032']]);
+  assert.deepEqual(withoutSaving.tiles, tile('70.11', '48.016', '39.042', '87.058'));
+
+  const one = visibleProjection(projection, [2, 3]);
+  assert.deepEqual(one.items.map(item => item.instrumentId), [1]);
+  assert.deepEqual(summary(one), [['36.012', '30.11', '3.03'], ['36.012', '30.11', '6.031'], ['36.012', '30.11', '9.032']]);
+  assert.deepEqual(one.tiles, tile('30.11', '36.012', '39.042', '75.054'));
+
+  const none = visibleProjection(projection, [1, 2, 3]);
+  assert.deepEqual(none.items, []);
+  assert.deepEqual(summary(none), Array.from({ length: 3 }, () => ['0', '20', '2.01']));
+  assert.deepEqual(none.tiles, tile('20', '0', '2.01', '2.01'));
+  assert.deepEqual(visibleProjection(projection, []).tiles, tile('142.11', '120.016', '72.042', '192.058'));
+});
+
+test('legacy forecast items with omitted history subtract only their future saving and dividends', () => {
+  const projection = project({ ...inputs, rate: '0', end: '2027-02-15' });
+  assert.deepEqual(
+    visibleProjection(projection, [1]).rows.map(row => [row.total, row.invested, row.dividends]),
+    [['0', '67.89', '11.23'], ['0', '67.89', '11.23'], ['0', '67.89', '11.23']],
+  );
+});
+
+test('hiding a ticker keeps the 2041 dividend total on the half-cent rounding boundary', () => {
+  const holding = { units: '1', priceEur: '12', invested: '12.00', dividendsReceived: '0.00' };
+  const hidden = instrument(1, { ...holding, annualDividendPerUnitEur: '1.0000' });
+  const visible = instrument(2, { ...holding, annualDividendPerUnitEur: '0.0600' });
+  const settings = { start: '2032-03-15', end: '2041-12-15', rate: '0', savings: {}, dividendsReceived: '0.00' };
+  const view = visibleProjection(project({ ...settings, items: [hidden, visible], invested: '24.00' }), [1]);
+  const standalone = project({ ...settings, items: [visible], invested: '12.00' });
+  const row = view.rows[117];
+  // 117 monthly payments of 0.0600 / 12 give exactly 0.585 EUR.
+  assert.equal(euro(row.dividends), '0,59\u00a0€');
+  assert.equal(row.dividends, '0.585');
+  const tile = view.tiles.find(tile => tile.year === 2041);
+  assert.deepEqual(tile, standalone.tiles.find(tile => tile.year === 2041));
+  assert.deepEqual(tile, {
+    year: 2041, date: '2041-12-15', invested: '12', volume: '12', dividends: '0.585', withDividends: '12.585',
+  });
+});
+
+test('the 2041 dividend tile matches the standalone projection of two visible tickers', () => {
+  const holding = { units: '1', priceEur: '12', invested: '12.00', dividendsReceived: '0.00' };
+  const items = ['0.0000', '0.0200', '0.0400'].map((annualDividendPerUnitEur, i) =>
+    instrument(i + 1, { ...holding, annualDividendPerUnitEur }));
+  const settings = { start: '2032-03-15', end: '2041-12-15', rate: '0', savings: {}, dividendsReceived: '0.00' };
+  const view = visibleProjection(project({ ...settings, items, invested: '36.00' }), [1]);
+  const standalone = project({ ...settings, items: items.slice(1), invested: '24.00' });
+  const tile = view.tiles.find(tile => tile.year === 2041);
+  assert.equal(euro(tile.dividends), '0,59\u00a0€');
+  assert.deepEqual(tile, standalone.tiles.find(tile => tile.year === 2041));
 });

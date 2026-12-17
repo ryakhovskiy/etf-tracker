@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const TOKENS = new URL("../app/styles/tokens.css", import.meta.url);
+const FORECAST_CSS = new URL("../app/styles/components/forecast.css", import.meta.url);
 
 export function parseThemes(css) {
   const themes = {};
@@ -56,8 +57,14 @@ export const rules = [
 
 const blend = (fg, bg, alpha) => "#" + [1, 3, 5].map((i) => Math.round(parseInt(fg.slice(i, i + 2), 16) * alpha + parseInt(bg.slice(i, i + 2), 16) * (1 - alpha)).toString(16).padStart(2, "0")).join("");
 
+/** The share of series colour in a forecast table group tint, read from forecast.css (`--forecast-tint: 8%`), as a fraction. */
+export function forecastTint(css = readFileSync(FORECAST_CSS, "utf8")) {
+  const m = /--forecast-tint:\s*([\d.]+)%/.exec(css);
+  return m ? Number(m[1]) / 100 : null;
+}
+
 /** Checks every theme in tokens.css (or the given CSS text). Pure: returns the result, prints nothing. */
-export function checkThemeContrast(css = readFileSync(TOKENS, "utf8")) {
+export function checkThemeContrast(css = readFileSync(TOKENS, "utf8"), forecastCss = readFileSync(FORECAST_CSS, "utf8")) {
   const themes = parseThemes(css);
   const failures = [];
   for (const [name, vars] of Object.entries(themes)) {
@@ -78,6 +85,20 @@ export function checkThemeContrast(css = readFileSync(TOKENS, "utf8")) {
       if (!fg || !bg) continue;
       const r = ratio(blend(fg, bg, alpha), bg);
       if (r < 3) failures.push(`FAIL ${name}: --div-ex-${shade} at opacity ${alpha} = ${r.toFixed(2)} (< 3) [ex-date mark after opacity]`);
+    }
+  }
+  // Forecast table cells: a series tint over the cell's own base (surface, or surface-sunken for zebra rows and the header).
+  // Body text (--text) and the muted header labels (--text-muted) must stay readable on every tint.
+  const tint = forecastTint(forecastCss);
+  if (tint === null) failures.push("MISSING forecast.css: --forecast-tint");
+  else for (const [name, vars] of Object.entries(themes)) {
+    for (const n of [1, 2, 3, 4, 5, 6, 7]) for (const base of ["--surface", "--surface-sunken"]) {
+      const bg = vars[`--series-${n}`] && vars[base] ? blend(vars[`--series-${n}`], vars[base], tint) : null;
+      if (!bg) { failures.push(`MISSING ${name}: --series-${n} or ${base}`); continue; }
+      for (const [fg, why] of [["--text", "forecast table text on series tint"], ["--text-muted", "forecast table header on series tint"]]) {
+        const r = ratio(vars[fg], bg);
+        if (r < 4.5) failures.push(`FAIL ${name}: ${fg} on --series-${n} at ${tint * 100}% over ${base} = ${r.toFixed(2)} (< 4.5) [${why}]`);
+      }
     }
   }
   return { themeCount: Object.keys(themes).length, themes: Object.keys(themes), failures };

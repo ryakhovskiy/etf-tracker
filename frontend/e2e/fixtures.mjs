@@ -28,7 +28,7 @@ export const performance = {
     ],
   },
 };
-const forecastBasis = {
+export const forecastBasis = {
   asOf: '2026-11-13', invested: '200.00', dividendsReceived: '0.84', dividendsIncomplete: false,
   items: performance.current.items.map((holding, index) => ({
     instrumentId: holding.instrumentId, ticker: instruments[index].ticker, name: instruments[index].name,

@@ -33,14 +33,26 @@ html[data-theme^="tech-"] .forecast-saving label i { border-radius: 2px; }
 
 .forecast-table-scroll { overflow: auto; max-width: 100%; max-height: 70vh; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .forecast-table-scroll:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.forecast-table { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
-.forecast-table th, .forecast-table td { padding: 8px 12px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--border); }
-.forecast-table thead th { position: sticky; top: 0; z-index: 2; background: var(--surface-sunken); color: var(--text-muted); font-family: var(--font-mono); font-size: 11px; font-weight: 600; letter-spacing: var(--label-tracking); text-transform: var(--label-case); }
+/* Each cell has an opaque base (--cell-base: surface, zebra or header); a ticker's group is that base mixed with a little of the ticker's
+   series colour, so sticky cells never turn see-through. --forecast-tint is the share of series colour; scripts/check-theme-contrast.mjs
+   reads it and checks text on every tint in every theme, so change it there too. */
+.forecast-table { --forecast-tint: 8%; width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+.forecast-table th, .forecast-table td { --cell-base: var(--surface); padding: 8px 12px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--border); background: var(--cell-base); }
+.forecast-table thead th { --cell-base: var(--surface-sunken); position: sticky; top: 0; z-index: 2; color: var(--text-muted); font-family: var(--font-mono); font-size: 11px; font-weight: 600; letter-spacing: var(--label-tracking); text-transform: var(--label-case); }
 .forecast-table thead tr:nth-child(2) th { top: 34px; }
 .forecast-table tbody th { font-weight: 500; }
-.forecast-table .sticky-date { position: sticky; left: 0; z-index: 1; text-align: left; background: var(--surface); border-right: 1px solid var(--border-strong); }
-.forecast-table thead .sticky-date { z-index: 3; background: var(--surface-sunken); }
-.forecast-table tbody tr:nth-child(even) td, .forecast-table tbody tr:nth-child(even) th { background: var(--surface-sunken); }
+.forecast-table .sticky-date { position: sticky; left: 0; z-index: 1; text-align: left; border-right: 1px solid var(--border-strong); }
+.forecast-table thead .sticky-date { z-index: 3; }
+.forecast-table tbody tr:nth-child(even) > * { --cell-base: var(--surface-sunken); }
+.forecast-table .group-start { border-left: 1px solid var(--border); }
+.forecast-table .forecast-s1 { --series: var(--series-1); }
+.forecast-table .forecast-s2 { --series: var(--series-2); }
+.forecast-table .forecast-s3 { --series: var(--series-3); }
+.forecast-table .forecast-s4 { --series: var(--series-4); }
+.forecast-table .forecast-s5 { --series: var(--series-5); }
+.forecast-table .forecast-s6 { --series: var(--series-6); }
+.forecast-table .forecast-s7 { --series: var(--series-7); }
+.forecast-table th[class*="forecast-s"], .forecast-table td[class*="forecast-s"] { background: color-mix(in srgb, var(--series) var(--forecast-tint), var(--cell-base)); }
 
 @media (max-width: 900px) { .forecast-settings { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 640px) {

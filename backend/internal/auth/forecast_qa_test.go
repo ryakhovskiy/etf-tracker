@@ -238,6 +238,8 @@ type forecastQABasisItem struct {
 	PriceSource              *string `json:"priceSource"`
 	QuoteDate                *string `json:"quoteDate"`
 	AnnualDividendPerUnitEUR *string `json:"annualDividendPerUnitEur"`
+	Invested                 string  `json:"invested"`
+	DividendsReceived        string  `json:"dividendsReceived"`
 }
 
 type forecastQABasis struct {
@@ -300,18 +302,18 @@ func TestForecastQABasisValuationAndDividendHistory(t *testing.T) {
 	}
 	// EUR basis = 2 + 3. USD basis = 0.50 × today's ECB 0.9231 = 0.46155 -> 0.4616.
 	for i, want := range []struct {
-		id                                     int64
-		units, price, source, quoteDate, yield string
+		id                                                                  int64
+		units, price, source, quoteDate, yield, invested, dividendsReceived string
 	}{
-		{1, "5.000000", "98.7600", "QUOTE", "2026-11-06", "5.0000"},
-		{2, "4.000000", "1.0000", "PURCHASE", "–", "0.4616"},
-		{3, "0", "11.2200", "DEFAULT", "2026-11-06", "0.0000"},
-		{7, "0", "–", "–", "–", "–"},
+		{1, "5.000000", "98.7600", "QUOTE", "2026-11-06", "5.0000", "5.00", "22.50"},
+		{2, "4.000000", "1.0000", "PURCHASE", "–", "0.4616", "4.00", "1.85"},
+		{3, "0", "11.2200", "DEFAULT", "2026-11-06", "0.0000", "0.00", "0.00"},
+		{7, "0", "–", "–", "–", "–", "0.00", "0.00"},
 	} {
 		got := basis.Items[i]
 		if got.InstrumentID != want.id || got.Units != want.units || got.Ticker == "" || got.Name == "" ||
 			val(got.PriceEUR) != want.price || val(got.PriceSource) != want.source || val(got.QuoteDate) != want.quoteDate ||
-			val(got.AnnualDividendPerUnitEUR) != want.yield {
+			val(got.AnnualDividendPerUnitEUR) != want.yield || got.Invested != want.invested || got.DividendsReceived != want.dividendsReceived {
 			t.Errorf("item %d: got %+v price=%s source=%s quoteDate=%s dividend=%s, want %+v",
 				i, got, val(got.PriceEUR), val(got.PriceSource), val(got.QuoteDate), val(got.AnnualDividendPerUnitEUR), want)
 		}
@@ -342,7 +344,8 @@ func TestForecastQABasisDistinguishesCompleteDividendsFromFXWarnings(t *testing.
 	t.Run("historical held event without FX", func(t *testing.T) {
 		forecastQASaveDividends(t, h, now, 1, "NOK", marketdata.DividendEvent{ExDate: "2024-06-03", AmountPerShare: "4"})
 		incomplete := get(t)
-		if !incomplete.DividendsIncomplete || incomplete.DividendsReceived != "0.00" {
+		if !incomplete.DividendsIncomplete || incomplete.DividendsReceived != "0.00" ||
+			len(incomplete.Items) != 2 || incomplete.Items[0].DividendsReceived != "0.00" || incomplete.Items[0].Invested != "2.00" {
 			t.Errorf("expected a warning and no EUR for the unsupported event: %+v", incomplete)
 		}
 	})
@@ -354,4 +357,54 @@ func TestForecastQABasisDistinguishesCompleteDividendsFromFXWarnings(t *testing.
 			t.Errorf("unheld event affects the dividend basis warning, historical total still 2 × 3: %+v", incomplete)
 		}
 	})
+}
+
+func TestForecastQABasisItemCentsAndPortfolioDividendRounding(t *testing.T) {
+	h, handler, cookies, _, clock, _ := dividendSetup(t)
+	path := yahooPortfolio(t, h, 1, 2, 3)
+	var portfolioID int64
+	if _, err := fmt.Sscanf(path, "/api/portfolios/%d", &portfolioID); err != nil {
+		t.Fatal(err)
+	}
+	_, err := h.store.CreateTransaction(t.Context(), "google-user-1", portfolioID, database.TransactionInput{
+		Date: "2025-11-03",
+		Lines: []database.TransactionLine{
+			{InstrumentID: 1, Amount: "17.23", Price: "17.2300", Quantity: "1.000000"},
+			{InstrumentID: 2, Amount: "42.09", Price: "42.0900", Quantity: "1.000000"},
+			{InstrumentID: 3, Amount: "6.14", Price: "6.1400", Quantity: "1.000000"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := h.store.SavePortfolio(t.Context(), "google-user-1", 0, "Other portfolio")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.AddItems(t.Context(), "google-user-1", other.ID, []int64{1}); err != nil {
+		t.Fatal(err)
+	}
+	buy(t, h, fmt.Sprintf("/api/portfolios/%d", other.ID), "2025-11-04", 1, "500")
+	for _, id := range []int64{1, 2} {
+		forecastQASaveDividends(t, h, clock.Now(), id, "USD",
+			marketdata.DividendEvent{ExDate: "2026-01-05", AmountPerShare: "0.0060"})
+	}
+	forecastQASaveDividends(t, h, clock.Now(), 3, "EUR")
+	basis := forecastQAJSON[forecastQABasis](t, featureRequest(handler, "GET", path+"/forecast", "", cookies...), http.StatusOK)
+	// Each USD event converts to EUR 0.005538. The existing dividend calendar
+	// reports 0.01 per event, giving 0.02 in the forecast basis.
+	if basis.Invested != "65.46" || basis.DividendsReceived != "0.02" || basis.DividendsIncomplete {
+		t.Fatalf("unexpected portfolio totals: %+v", basis)
+	}
+	if len(basis.Items) != 3 {
+		t.Fatalf("want three portfolio items, got %+v", basis.Items)
+	}
+	for i, want := range []struct{ invested, dividends string }{
+		{"17.23", "0.01"}, {"42.09", "0.01"}, {"6.14", "0.00"},
+	} {
+		item := basis.Items[i]
+		if item.InstrumentID != int64(i+1) || item.Invested != want.invested || item.DividendsReceived != want.dividends {
+			t.Errorf("item %d: want invested %s and dividendsReceived %s, got %+v", i+1, want.invested, want.dividends, item)
+		}
+	}
 }

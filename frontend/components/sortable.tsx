@@ -49,6 +49,7 @@ export function useSortableList<T>(options: SortableListOptions<T>) {
   const version = useRef(0);
   const busy = useRef(false);
   const stale = useRef(false);
+  const loading = useRef(0);
   // True from a pointer lift until just after the drop: the click that ends a long press is not a tap.
   const justDragged = useRef(false);
   const releaseClick = () => { window.setTimeout(() => { justDragged.current = false; }, 250); };
@@ -60,6 +61,7 @@ export function useSortableList<T>(options: SortableListOptions<T>) {
   const guardedLoad = useCallback(async <R,>(fetcher: () => Promise<R>, apply: (next: R) => void, onError: (error: Error) => void): Promise<boolean> => {
     if (busy.current) { stale.current = true; return false; }
     const mine = ++version.current;
+    loading.current++;
     try {
       const next = await fetcher();
       if (mine !== version.current || busy.current) { if (busy.current) stale.current = true; return false; }
@@ -68,7 +70,7 @@ export function useSortableList<T>(options: SortableListOptions<T>) {
     } catch (e) {
       if (mine === version.current) onError(e as Error);
       return false;
-    }
+    } finally { loading.current--; }
   }, []);
   const settle = () => {
     busy.current = false; setSaving(false);
@@ -100,6 +102,9 @@ export function useSortableList<T>(options: SortableListOptions<T>) {
     // later Enter must open the tile at once.
     justDragged.current = !(activatorEvent instanceof KeyboardEvent);
     busy.current = true;
+    // A load still in flight holds a snapshot from before this drag: it must not land after the
+    // save. Drop it (its failure too) and load again once the drag and the save are over.
+    if (loading.current > 0) { version.current++; stale.current = true; }
     setActive(find(lifted.id) ?? null);
   };
   const dragEnd = async ({ active: lifted, over }: DragEndEvent) => {
@@ -160,9 +165,12 @@ export function useSortableCell(id: number, disabled: boolean, justDragged: { cu
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id, disabled });
   const open = (event: MouseEvent) => { if (justDragged.current || isDragging) event.preventDefault(); };
   const cell = { ref: setNodeRef, style: { transform: CSS.Transform.toString(transform), transition } as CSSProperties };
-  const activator = {
+  // Disabled (nothing to reorder, or a save is running): the link keeps only its native behaviour, with none of
+  // dnd-kit's aria-disabled, "press Space to reorder" description or drag handlers. The stray-click guard stays,
+  // because the click that ends a drag can arrive while the save is still running.
+  const activator = disabled ? { draggable: false as const, onClick: open } : {
     ...attributes, ...listeners, role: undefined, "aria-pressed": undefined, draggable: false as const,
     onClick: open, onContextMenu: (event: MouseEvent) => event.preventDefault(),
   };
-  return { cell, activator, isDragging };
+  return { cell, activator, isDragging, sortable: !disabled };
 }

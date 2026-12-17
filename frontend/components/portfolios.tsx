@@ -48,12 +48,12 @@ export function Portfolios() {
   };
   return <section className="portfolios">
     {error && <p className="error" role="alert">{error}</p>}
+    {sort.notice && <p className="muted" role="status" data-testid="portfolios-notice">{sort.notice}</p>}
     {!data ? <p role="status">{error ? "Portfolios could not be loaded." : "Loading portfolios…"}</p> : <>
       {data.portfolios.length === 0 ? <><div className="portfolio-empty tile"><div className="empty-mark" aria-hidden="true"><IconPlus size={26} /></div><h1>Your portfolios</h1><p className="muted">Create a portfolio to start selecting stocks and ETFs.</p><button className="primary" onClick={() => setEditing("create")}>Create portfolio</button></div>{favoriteCount > 0 && <FavoritesRefresh data={summaries.data} updating={summaries.updating} progress={summaries.progress} notice={summaries.notice} onRefresh={() => void summaries.refresh()} />}<Favorites updating={summaries.updating} reloadKey={favoritesKey} onCountChange={setFavoriteCount} /></> : <>
         <div className="section-heading"><div><p className="eyebrow">Your workspace</p><h1>Portfolios</h1><p className="muted">{data.portfolios.length} / {data.limit} portfolios</p></div><button className="primary" disabled={data.portfolios.length >= data.limit} onClick={() => setEditing("create")}>Create portfolio</button></div>
         {data.portfolios.length >= data.limit && <p className="hint">Portfolio limit reached. Delete a portfolio to create another.</p>}
         <SummaryStrip hasFavorites={favoriteCount > 0} data={summaries.data} loading={summaries.loading} failed={summaries.failed} updating={summaries.updating} progress={summaries.progress} notice={summaries.notice} onRefresh={() => void summaries.refresh()} onRetry={() => void summaries.retry()} />
-        {sort.notice && <p className="muted" role="status" data-testid="portfolios-notice">{sort.notice}</p>}
         <SortableGrid id="portfolios-dnd" sort={sort} ids={data.portfolios.map(p => p.id)} className="portfolio-grid" busy={summaries.loading || summaries.updating || sort.saving}
           overlay={sort.active && <div className="portfolio-card tile is-lifted" aria-hidden="true"><CardBody portfolio={sort.active} summary={summaryOf(sort.active.id)} loading={summaries.loading} updating={summaries.updating} /><CardActions portfolio={sort.active} inert /></div>}>
           {data.portfolios.map(p => <PortfolioCard key={p.id} portfolio={p} summary={summaryOf(p.id)} loading={summaries.loading} updating={summaries.updating} disabled={sort.saving || data.portfolios.length < 2} justDragged={sort.justDragged} onRename={() => setEditing(p)} onDelete={() => setDeleting(p)} />)}
@@ -69,10 +69,10 @@ export function Portfolios() {
 type CardProps = { portfolio: Portfolio; summary: PortfolioSummary | undefined; loading: boolean; updating: boolean };
 
 /** Name, item count and metrics. In the card the link area (stretched over the whole card) starts a drag. */
-function CardBody({ portfolio: p, summary, loading, updating, link }: CardProps & { link?: ReturnType<typeof useSortableCell>["activator"] }) {
+function CardBody({ portfolio: p, summary, loading, updating, link, sortable }: CardProps & { link?: ReturnType<typeof useSortableCell>["activator"]; sortable?: boolean }) {
   const face = <><span className="portfolio-card-mark" aria-hidden="true">{p.name.trim().charAt(0).toUpperCase() || "#"}</span><strong>{p.name}</strong><span className="muted">{p.itemCount} {p.itemCount === 1 ? "item" : "items"}</span></>;
   return <>
-    {link ? <Link {...link} href={`/portfolios/${p.id}`} className="portfolio-card-link">{face}</Link> : <div className="portfolio-card-link">{face}</div>}
+    {link ? <Link {...link} href={`/portfolios/${p.id}`} className={`portfolio-card-link${sortable ? " is-sortable" : ""}`}>{face}</Link> : <div className="portfolio-card-link">{face}</div>}
     {summary ? <PortfolioMetrics summary={summary} updating={updating} /> : loading ? <MetricsSkeleton /> : null}
   </>;
 }
@@ -83,9 +83,9 @@ function CardActions({ portfolio: p, inert, onRename, onDelete }: { portfolio: P
 }
 
 function PortfolioCard({ portfolio, disabled, justDragged, onRename, onDelete, ...rest }: CardProps & { disabled: boolean; justDragged: { current: boolean }; onRename: () => void; onDelete: () => void }) {
-  const { cell, activator, isDragging } = useSortableCell(portfolio.id, disabled, justDragged);
+  const { cell, activator, isDragging, sortable } = useSortableCell(portfolio.id, disabled, justDragged);
   return <li ref={cell.ref} style={cell.style} className={`portfolio-card tile tile-interactive${isDragging ? " is-placeholder" : ""}`} data-testid="portfolio-card" data-portfolio-id={portfolio.id}>
-    <CardBody portfolio={portfolio} link={activator} {...rest} />
+    <CardBody portfolio={portfolio} link={activator} sortable={sortable} {...rest} />
     <CardActions portfolio={portfolio} onRename={onRename} onDelete={onDelete} />
   </li>;
 }

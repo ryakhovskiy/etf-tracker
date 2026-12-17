@@ -11,7 +11,7 @@ globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} 
 const { render, screen, fireEvent, waitFor, cleanup, within, act } = await import('@testing-library/react');
 const { PerformanceAmount, PerformanceFigures } = await import('../components/performance-figures.tsx');
 const { CurrentValueFetch } = await import('../components/current-value-fetch.tsx');
-const { HoldingsChart, HoldingsPlot, HoldingsTooltip } = await import('../components/holdings-chart.tsx');
+const { HoldingsChart, HoldingsPlot, HoldingsTooltip, holdingsPlotData } = await import('../components/holdings-chart.tsx');
 
 const plotFor = performance => HoldingsPlot({ performance, domain: [Date.parse(`${performance.dates[0]}T00:00:00Z`), Date.parse(`${performance.current?.chartPoint ? performance.current.asOfTo : performance.dates.at(-1)}T00:00:00Z`)] });
 const { Dashboard } = await import('../components/dashboard.tsx');
@@ -101,9 +101,56 @@ test('daily requests start on the dashboard visit and run again after performanc
  view.rerender(panels('dashboard'));
  await screen.findByText('Market value (daily closes, quotes)');
  assert.equal(dailyRequests(calls).length, 1);
- fireEvent.click(screen.getByRole('button', {name: 'Report portfolio change'}));
+ await act(async () => view.rerender(panels('items')));
+ assert.equal(dailyRequests(calls).length, 1);
+ view.rerender(panels('dashboard'));
  await waitFor(() => assert.equal(dailyRequests(calls).length, 2));
+ fireEvent.click(screen.getByRole('button', {name: 'Report portfolio change'}));
+ await waitFor(() => assert.equal(dailyRequests(calls).length, 3));
  await screen.findByText('Market value (daily closes, quotes)');
+});
+
+test('a selection with a current chart point uses the daily values already loaded for the portfolio', async t => {
+ const monday = '2026-11-02', thursday = '2026-11-05', friday = '2026-11-06';
+ const appleQuote = {...appleSelection.current, asOfFrom: thursday, asOfTo: thursday,
+  items: [{...current.items[0], quoteDate: thursday}]};
+ const calls = selectionAPI(t, url => {
+  if (url.endsWith('/daily-values')) return json({items: [
+   {instrumentId: 1, from: monday, points: [{day: '2026-11-03', value: '115.00'}, {day: '2026-11-04', value: '116.00'}]},
+   {instrumentId: 2, from: friday, points: []},
+  ]});
+  if (url.endsWith('/performance?instrumentIds=1')) return json({...appleSelection, dates: [monday],
+   series: [{...appleSelection.series[0], values: ['110.00']}], totals: ['110.00'], investedTotals: ['100.00'], current: appleQuote});
+  if (url.endsWith('/performance')) return json({...fullSelection, dates: [monday, friday],
+   current: {...current, asOfFrom: thursday, asOfTo: thursday, chartPoint: false,
+    items: [...appleQuote.items, {...current.items[1], reason: 'PURCHASE_NEWER'}]}});
+ });
+ render(React.createElement(Dashboard, {id: '1'}));
+ const legend = within(await screen.findByRole('group', {name: 'Chart positions'}));
+ await screen.findByText(/Quotes are older than your last transaction/);
+ await waitFor(() => assert.equal(dailyRequests(calls).length, 1));
+ assert.equal(legend.queryAllByText('Market value (daily closes, quotes)').length, 0);
+ fireEvent.click(legend.getByRole('button', {name: 'SAP', exact: true}));
+ await legend.findByText('Market value (daily closes, quotes)');
+ assert.equal(dailyRequests(calls).length, 1);
+});
+
+test('changing the plot range or mode keeps daily points and gives each range its own boundary', () => {
+ const quoteDay = Date.parse('2026-11-04T00:00:00Z');
+ const nextDay = Date.parse('2026-11-05T00:00:00Z');
+ const extended = holdingsPlotData(fullSelection, nextDay, 'all', dailyFixture);
+ assert.equal(extended.at(-1).date, nextDay);
+ assert.equal(extended.at(-1).sourceDate, quoteDay);
+ assert.equal(extended.at(-1).isBoundary, true);
+ const throughQuote = holdingsPlotData(fullSelection, quoteDay, 'all', dailyFixture);
+ assert.equal(throughQuote.at(-1).date, quoteDay);
+ assert.ok(throughQuote.every(point => !point.isBoundary));
+ assert.deepEqual(throughQuote.filter(point => point.isDaily).map(point => [point.currentTotal, point.invested]), [[900, 200], [205, 200]]);
+ const split = holdingsPlotData(fullSelection, quoteDay, 'split', dailyFixture);
+ assert.deepEqual(split.filter(point => point.isDaily).map(point => [point.v1, point.v2, point.currentTotal]), [
+  ['800.00', '100.00', undefined], ['105.00', '100.00', undefined],
+ ]);
+ assert.equal(extended.at(-1).date, nextDay);
 });
 
 test('daily-value failures and malformed responses show a hint while retaining the current quote', async t => {

@@ -69,6 +69,9 @@ test('an absent or malformed daily response leaves the original chart data intac
     { items: null },
     { items: [{ instrumentId: 7, from: '2026-11-02', points: points(['2026-11-06', 'not money']) }] },
     { items: [{ instrumentId: 7, from: '2026-11-02', points: points(['2026-11-31', '100.00']) }] },
+    { items: [{ instrumentId: 7, from: '2026-11-02', points: points(['2026-11-32', '100.00']) }] },
+    { items: [{ instrumentId: 7, from: '2026-13-01', points: [] }] },
+    { items: [{ instrumentId: 7, from: '2026-00-10', points: [] }] },
   ];
   for (const all of [false, true]) {
     const baseline = chartData(performance, { all });

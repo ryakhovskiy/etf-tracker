@@ -5,9 +5,9 @@ import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YA
 import Decimal from "decimal.js";
 import { api, APIError } from "../lib/api";
 import { chartTickLabel, type ChartRange } from "../lib/chart-range";
-import { instrumentColor } from "../lib/colors";
+import { instrumentColor, instrumentSlot } from "../lib/colors";
 import {
-  defaultRates, forecastChartData, forecastEnd, formatForecastUnits, parseRate, parseSaving, project, scenarioLabels, scenarios, settingsBody,
+  defaultRates, forecastChartData, forecastEnd, formatForecastUnits, parseRate, parseSaving, project, scenarioLabels, scenarios, settingsBody, visibleProjection,
   type ForecastBasis, type ForecastSettings, type Projection, type Scenario,
 } from "../lib/forecast";
 import { axisEuro, dateLabel } from "../lib/performance";
@@ -51,23 +51,51 @@ function ForecastPlot({ projection, visible, data, domain, dragging }: { project
   </AreaChart>;
 }
 
-function ForecastChart({ projection, start }: { projection: Projection; start: string }) {
-  const [hidden, setHidden] = useState<number[]>([]);
+const noTickers = <div className="chart-empty" role="status" data-testid="forecast-no-tickers">No tickers selected. Use the legend to show a ticker.</div>;
+
+/** The legend owns nothing: `hidden` lives in Forecast and also drives the tiles and the table. */
+function ForecastChart({ projection, start, hidden, onToggle }: { projection: Projection; start: string; hidden: number[]; onToggle: (id: number) => void }) {
   const data = useMemo(() => forecastChartData(projection), [projection]);
   const bounds: ChartRange = [dayTime(start), dayTime(forecastEnd)];
   // Hidden ids can outlive their series (a saving set back to zero), so everything renders from the current visible list.
   const visible = projection.items.filter(item => !hidden.includes(item.instrumentId));
-  const toggle = (id: number) => setHidden(current => current.includes(id) ? current.filter(value => value !== id) : [...current, id]);
   return <div data-testid="forecast-chart"><ChartShell title="Projected portfolio value" bounds={bounds} plotLabel="Forecast chart" helpId="forecast-chart-help" defaultPeriod="max" storageKey={periodKey} footer={<>
-    <p className="chart-interaction-hint">Toggle tickers to update the chart only.</p>
-    <div className="chart-legend" role="group" aria-label="Chart tickers">{projection.items.map(item => <button key={item.instrumentId} type="button" aria-pressed={!hidden.includes(item.instrumentId)} onClick={() => toggle(item.instrumentId)}><i style={{ background: instrumentColor(item.instrumentId) }} /><span>{item.name}</span></button>)}</div>
+    <p className="chart-interaction-hint">Toggle tickers to update the chart, tiles and table.</p>
+    <div className="chart-legend" role="group" aria-label="Chart tickers">{projection.items.map(item => <button key={item.instrumentId} type="button" aria-pressed={!hidden.includes(item.instrumentId)} onClick={() => onToggle(item.instrumentId)}><i style={{ background: instrumentColor(item.instrumentId) }} /><span>{item.name}</span></button>)}</div>
   </>}>
     {({ range, dragging }) => visible.length
       ? <ResponsiveContainer width="100%" height={340}><ForecastPlot projection={projection} visible={visible} data={data} domain={range} dragging={dragging} /></ResponsiveContainer>
-      : <div className="chart-empty" role="status">No tickers selected. Use the legend to show a ticker.</div>}
+      : noTickers}
   </ChartShell></div>;
 }
 const MemoChart = memo(ForecastChart);
+
+const forecastColumns = [
+  { key: "price", label: "Price €" },
+  { key: "units", label: "Units" },
+  { key: "value", label: "Value €" },
+  { key: "total", label: "Total €" },
+] as const;
+type ForecastColumn = typeof forecastColumns[number]["key"];
+
+/** Which data columns are shown; each applies to every ticker at once (Total € is the one column after the groups). The last one stays on. */
+function useForecastColumns() {
+  const [hidden, setHidden] = useState<ForecastColumn[]>([]);
+  // Memoised on the hidden list: typing in the savings inputs re-renders Forecast but must not re-render the 50-row table.
+  return useMemo(() => {
+    const shown = (key: ForecastColumn) => !hidden.includes(key);
+    const last = forecastColumns.length - hidden.length === 1;
+    const controls = <details className="table-columns" data-testid="forecast-columns"><summary>Columns</summary><div className="column-options">
+      {forecastColumns.map(column => <div className="column-option" key={column.key}>
+        <label><input type="checkbox" data-testid={`forecast-column-${column.key}`} checked={shown(column.key)} disabled={last && shown(column.key)}
+          onChange={event => setHidden(current => event.target.checked ? current.filter(key => key !== column.key) : [...current, column.key])} />{column.label}</label>
+      </div>)}
+      <button type="button" data-testid="forecast-columns-reset" onClick={() => setHidden([])}>Reset columns</button>
+    </div></details>;
+    return { controls, groupColumns: forecastColumns.filter(column => column.key !== "total" && shown(column.key)), showTotal: shown("total") };
+  }, [hidden]);
+}
+type ForecastColumns = ReturnType<typeof useForecastColumns>;
 
 const Tiles = memo(function Tiles({ projection }: { projection: Projection }) {
   return <ul className="forecast-tiles" aria-label="Projection by year">{projection.tiles.map(tile => <li key={tile.year} className="tile forecast-tile" data-testid={`forecast-tile-${tile.year}`}>
@@ -81,31 +109,34 @@ const Tiles = memo(function Tiles({ projection }: { projection: Projection }) {
   </li>)}</ul>;
 });
 
-const ForecastTable = memo(function ForecastTable({ projection }: { projection: Projection }) {
+const ForecastTable = memo(function ForecastTable({ projection, columns }: { projection: Projection; columns: ForecastColumns }) {
   const [pageSize, setPageSize] = useState(50);
   const [page, setPage] = useState(1);
   const pages = Math.max(1, Math.ceil(projection.rows.length / pageSize));
   const current = Math.min(page, pages);
   const rows = projection.rows.slice((current - 1) * pageSize, current * pageSize);
+  const { groupColumns, showTotal } = columns;
+  const grouped = groupColumns.length > 0;
+  // Each ticker's cells carry its series class: a very light tint over the cell's own base colour, so sticky cells stay opaque.
+  const tint = (id: number, first = false) => `forecast-s${instrumentSlot(id)}${first ? " group-start" : ""}`;
+  const cell = (column: ForecastColumn, id: number, row: Projection["rows"][number]) => column === "price" ? euro(row.prices[id]) : column === "units" ? formatForecastUnits(row.units[id]) : euro(row.values[id]);
   return <section aria-label="Monthly projection">
-    <div className="table-toolbar"><PageSize value={pageSize} onChange={value => { setPageSize(value); setPage(1); }} /></div>
+    <div className="table-toolbar"><PageSize value={pageSize} onChange={value => { setPageSize(value); setPage(1); }} />{columns.controls}</div>
     <div className="forecast-table-scroll" tabIndex={0} role="region" aria-label="Monthly projection table">
       <table className="forecast-table" data-testid="forecast-table">
         <colgroup><col /></colgroup>
-        {projection.items.map(item => <colgroup key={item.instrumentId} span={3} />)}
-        <colgroup><col /></colgroup>
+        {grouped && projection.items.map(item => <colgroup key={item.instrumentId} span={groupColumns.length} />)}
+        {showTotal && <colgroup><col /></colgroup>}
         <thead>
-          <tr><th scope="col" rowSpan={2} className="sticky-date">Date</th>{projection.items.map(item => <th scope="colgroup" colSpan={3} key={item.instrumentId} title={item.name}>{item.ticker}</th>)}<th scope="col" rowSpan={2}>Total €</th></tr>
-          <tr>{projection.items.flatMap(item => ["Price €", "Units", "Value €"].map(label => <th scope="col" key={`${item.instrumentId}${label}`}>{label}</th>))}</tr>
+          <tr><th scope="col" rowSpan={grouped ? 2 : 1} className="sticky-date">Date</th>
+            {grouped && projection.items.map(item => <th scope="colgroup" colSpan={groupColumns.length} key={item.instrumentId} title={item.name} className={tint(item.instrumentId, true)}>{item.ticker}</th>)}
+            {showTotal && <th scope="col" rowSpan={grouped ? 2 : 1} className="group-start">Total €</th>}</tr>
+          {grouped && <tr>{projection.items.flatMap(item => groupColumns.map((column, index) => <th scope="col" key={`${item.instrumentId}${column.key}`} className={tint(item.instrumentId, index === 0)}>{column.label}</th>))}</tr>}
         </thead>
         <tbody>{rows.map(row => <tr key={row.k} data-testid="forecast-row">
           <th scope="row" className="sticky-date">{dateLabel(row.date)}</th>
-          {projection.items.flatMap(item => [
-            <td key={`${item.instrumentId}p`}>{euro(row.prices[item.instrumentId])}</td>,
-            <td key={`${item.instrumentId}u`}>{formatForecastUnits(row.units[item.instrumentId])}</td>,
-            <td key={`${item.instrumentId}v`}>{euro(row.values[item.instrumentId])}</td>,
-          ])}
-          <td><strong>{euro(row.total)}</strong></td>
+          {projection.items.flatMap(item => groupColumns.map((column, index) => <td key={`${item.instrumentId}${column.key}`} className={tint(item.instrumentId, index === 0)}>{cell(column.key, item.instrumentId, row)}</td>))}
+          {showTotal && <td className="group-start"><strong>{euro(row.total)}</strong></td>}
         </tr>)}</tbody>
       </table>
     </div>
@@ -186,6 +217,12 @@ export function Forecast({ id }: { id: string }) {
     return project({ start: basis.asOf, items: basis.items, rate, savings, invested: basis.invested, dividendsReceived: basis.dividendsReceived });
   }, [basis, rate, savingsKey]);
   const projection = liveProjection;
+  // One owner for the legend toggles: the chart, the tiles and the table all read them. Ids of items that left the projection are ignored by visibleProjection.
+  const [hiddenTickers, setHiddenTickers] = useState<number[]>([]);
+  useEffect(() => { setHiddenTickers(current => current.length ? [] : current); }, [id]);
+  const toggleTicker = (itemId: number) => setHiddenTickers(current => current.includes(itemId) ? current.filter(value => value !== itemId) : [...current, itemId]);
+  const view = useMemo(() => projection && visibleProjection(projection, hiddenTickers), [projection, hiddenTickers]);
+  const columns = useForecastColumns();
 
   const edit = (change: (current: Drafts) => Drafts) => { setDrafts(current => current && change(current)); if (saveState.status !== "idle") setSaveState({ status: "idle", message: "" }); };
   const save = async () => {
@@ -253,9 +290,11 @@ export function Forecast({ id }: { id: string }) {
         {!projection ? <p className="field-error" role="alert">Enter a valid rate for {scenarioLabels[drafts.scenario]} to see the projection.</p>
           : !projection.items.length ? <p role="status" data-testid="forecast-empty">Nothing to project yet. Enter a monthly saving for a ticker above.</p>
           : <>
-            <MemoChart projection={projection} start={basis.asOf} />
-            <Tiles projection={projection} />
-            <ForecastTable projection={projection} />
+            <MemoChart projection={projection} start={basis.asOf} hidden={hiddenTickers} onToggle={toggleTicker} />
+            {view && view.items.length ? <>
+              <Tiles projection={view} />
+              <ForecastTable projection={view} columns={columns} />
+            </> : <p className="hint" data-testid="forecast-no-tickers-table">No tickers selected. Use the legend to show a ticker.</p>}
           </>}
       </>}
   </section>;

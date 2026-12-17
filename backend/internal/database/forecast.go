@@ -1,9 +1,13 @@
 package database
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"regexp"
 	"strconv"
@@ -244,6 +248,46 @@ type ForecastSettings struct {
 	// HorizonYears is the forecast length in whole years. It is always set in a
 	// response; on a PUT, nil (omitted or null) keeps the stored value.
 	HorizonYears *int `json:"horizonYears"`
+}
+
+var horizonPattern = regexp.MustCompile(`^-?[0-9]+$`)
+
+// UnmarshalJSON decodes a settings body strictly (unknown keys are errors, as
+// with the API's body decoder). horizonYears must be a JSON integer, or absent
+// or null; an integer too large for int is not a malformed body but an
+// out-of-range value, which parseForecastSettings reports as a field error.
+func (s *ForecastSettings) UnmarshalJSON(b []byte) error {
+	type plain ForecastSettings
+	aux := struct {
+		plain
+		HorizonYears json.RawMessage `json:"horizonYears"`
+	}{}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&aux); err != nil {
+		return err
+	}
+	*s = ForecastSettings(aux.plain)
+	s.HorizonYears = nil
+	raw := string(bytes.TrimSpace(aux.HorizonYears))
+	if raw == "" || raw == "null" {
+		return nil
+	}
+	if !horizonPattern.MatchString(raw) {
+		return fmt.Errorf("horizonYears must be a whole number")
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil {
+		if !errors.Is(err, strconv.ErrRange) {
+			return err
+		}
+		n = math.MaxInt
+		if raw[0] == '-' {
+			n = math.MinInt
+		}
+	}
+	s.HorizonYears = &n
+	return nil
 }
 
 // ForecastRates holds the growth rate in percent p.a. of each scenario. A

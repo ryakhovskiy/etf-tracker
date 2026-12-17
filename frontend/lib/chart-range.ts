@@ -5,6 +5,12 @@ export type ChartPeriod = ChartPreset | "custom";
 export const chartPeriodStorageKey = "holdings:chart-period";
 export const chartDay = 86_400_000;
 
+/** Dashboard chart: "all" (the default) shows the portfolio total plus the invested line, "split" stacks one area per position. */
+export type ChartMode = "all" | "split";
+export const defaultChartMode: ChartMode = "all";
+export const chartModeStorageKey = "holdings:chart-mode";
+export const parseChartMode = (value: string | null): ChartMode | null => value === "all" || value === "split" ? value : null;
+
 export function parseChartPreset(value: string | null): ChartPreset | null {
  return value === "max" ? "max" : chartPeriods.find(months => String(months) === value) ?? null;
 }

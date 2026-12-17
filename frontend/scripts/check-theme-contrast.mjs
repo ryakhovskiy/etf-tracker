@@ -48,6 +48,7 @@ export const rules = [
   ["--focus-ring", surfaces, 3, "focus ring"],
   ["--chart-axis", ["--surface", "--surface-raised"], 4.5, "axis labels"],
   ...series.map((s) => [s, ["--surface", "--surface-raised"], 3, "chart series"]),
+  ...["--chart-all", "--chart-invested"].map((s) => [s, ["--surface", "--surface-raised"], 3, "dashboard All-mode area and invested line"]),
   ...["a", "b", "c", "d", "e"].map((s) => [`--div-ex-${s}`, ["--surface"], 3, "ex-date shade (full opacity)"]),
 ];
 

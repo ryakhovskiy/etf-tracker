@@ -22,7 +22,7 @@
  *   effects   --shadow  --shadow-raised  --glow  --overlay  --focus-ring
  *   shape     --radius-sm  --radius  --radius-lg
  *   type      --font-sans  --font-mono  --font-heading  --font-figure  --label-case  --label-tracking
- *   charts    --chart-grid  --chart-axis  --series-1..7  --div-ex-a..e  --div-ex-opacity
+ *   charts    --chart-grid  --chart-axis  --series-1..7  --chart-all  --chart-invested  --div-ex-a..e  --div-ex-opacity
  */
 
 /* ---------- Shared, theme-independent tokens ---------- */
@@ -88,6 +88,8 @@ html:not([data-theme]),
   --series-5: #c4482f;
   --series-6: #5f8a1e;
   --series-7: #14899b;
+  --chart-all: #3f6288;
+  --chart-invested: #5c2800;
   --div-ex-a: #6b7280;
   --div-ex-b: #7d848e;
   --div-ex-c: #4b5058;
@@ -137,6 +139,8 @@ html[data-theme="dark"],
   --series-5: #ff8f7a;
   --series-6: #a3d65c;
   --series-7: #4fd0e0;
+  --chart-all: #8fb0d8;
+  --chart-invested: #ffd08a;
   --div-ex-a: #a3abb5;
   --div-ex-b: #7c848e;
   --div-ex-c: #c9cfd6;
@@ -194,6 +198,8 @@ html[data-theme="tech-green"],
   --series-5: #ff8a5c;
   --series-6: #b5ff4d;
   --series-7: #3fe0c5;
+  --chart-all: #58b8d0;
+  --chart-invested: #ffd68a;
   --div-ex-a: #8aa194;
   --div-ex-b: #6b8576;
   --div-ex-c: #b6cbbf;
@@ -249,6 +255,8 @@ html[data-theme="tech-cappuccino"],
   --series-5: #94e2d5;           /* teal */
   --series-6: #f5c2e7;           /* pink */
   --series-7: #f9e2af;           /* yellow */
+  --chart-all: #8a90ad;
+  --chart-invested: #ffc6cf;
   --div-ex-a: #9399b2;           /* overlay2 */
   --div-ex-b: #7f849c;           /* overlay1 */
   --div-ex-c: #bac2de;           /* subtext1 */
@@ -308,6 +316,8 @@ html[data-theme="tech-red"],
   --series-5: #c58aff;
   --series-6: #ffa24d;
   --series-7: #7ee0e8;
+  --chart-all: #9fb0cc;
+  --chart-invested: #ffe48a;
   --div-ex-a: #a89a9d;
   --div-ex-b: #80737a;
   --div-ex-c: #cfc3c6;

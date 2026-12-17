@@ -11,6 +11,53 @@ import (
 	"holdings/backend/internal/marketdata"
 )
 
+func TestPerformanceCumulativeInvestedTotalsByDateAndSelection(t *testing.T) {
+	s := featureStore(t)
+	ctx := t.Context()
+	p, err := s.SavePortfolio(ctx, "alice", 0, "Invested totals")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddItems(ctx, "alice", p.ID, []int64{1, 2}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(ids []int64, dates, investedTotals []string, invested string) Performance {
+		t.Helper()
+		got, err := s.PerformanceForInstruments(ctx, "alice", p.ID, ids)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got.Dates, dates) || !reflect.DeepEqual(got.InvestedTotals, investedTotals) || got.Invested != invested {
+			t.Fatalf("selection %v: dates %v, investedTotals %#v, invested %s; want %v, %#v, %s", ids, got.Dates, got.InvestedTotals, got.Invested, dates, investedTotals, invested)
+		}
+		if len(got.InvestedTotals) > 0 && got.InvestedTotals[len(got.InvestedTotals)-1] != got.Invested {
+			t.Fatalf("last cumulative amount %v must match invested %s", got.InvestedTotals, got.Invested)
+		}
+		return got
+	}
+	check(nil, []string{}, []string{}, "0.00")
+	for _, input := range []TransactionInput{
+		{Date: "2025-01-03", Lines: []TransactionLine{{InstrumentID: 1, Amount: "20.02", Price: "20.02", Quantity: "1"}}},
+		{Date: "2025-01-01", Lines: []TransactionLine{
+			{InstrumentID: 1, Amount: "10.01", Price: "10.01", Quantity: "1"},
+			{InstrumentID: 2, Amount: "5.05", Price: "5.05", Quantity: "1"},
+		}},
+		{Date: "2025-01-02", Lines: []TransactionLine{{InstrumentID: 2, Amount: "6.06", Price: "6.06", Quantity: "1"}}},
+		{Date: "2025-01-01", Lines: []TransactionLine{{InstrumentID: 1, Amount: "8.08", Price: "8.08", Quantity: "1"}}},
+	} {
+		if _, err := s.CreateTransaction(ctx, "alice", p.ID, input); err != nil {
+			t.Fatal(err)
+		}
+	}
+	full := check(nil, []string{"2025-01-01", "2025-01-02", "2025-01-03"}, []string{"23.14", "29.20", "49.22"}, "49.22")
+	if full.Totals[2] == full.InvestedTotals[2] {
+		t.Fatal("fixture must distinguish the latest purchase valuation from cumulative cash invested")
+	}
+	check([]int64{1}, []string{"2025-01-01", "2025-01-03"}, []string{"18.09", "38.11"}, "38.11")
+	check([]int64{2}, []string{"2025-01-01", "2025-01-02"}, []string{"5.05", "11.11"}, "11.11")
+	check([]int64{}, []string{}, []string{}, "0.00")
+}
+
 func TestPerformanceInstrumentSelectionUsesCompleteHistoryAndExactTotals(t *testing.T) {
 	s := featureStore(t)
 	ctx := context.Background()

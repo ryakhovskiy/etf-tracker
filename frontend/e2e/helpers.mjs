@@ -79,6 +79,22 @@ export function captureBrowserErrors(page) {
   return errors;
 }
 
+export async function assertDashboardChartModes(page, label) {
+  const mode = page.getByRole('group', { name: 'Chart mode', exact: true });
+  const plot = page.getByRole('group', { name: 'Holdings chart', exact: true });
+  await expect(mode.getByRole('button', { name: 'All', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(plot.locator('path.recharts-area-area')).toHaveCount(2);
+  await expect(plot.locator('path.recharts-line-curve')).toBeVisible();
+  const split = mode.getByRole('button', { name: 'Split', exact: true });
+  await split.focus();
+  await expect(split).toBeFocused();
+  await split.press('Enter');
+  await expect(split).toHaveAttribute('aria-pressed', 'true');
+  await expect(plot.locator('path.recharts-area-area')).toHaveCount(4);
+  await expect(plot.locator('path.recharts-line-curve')).toHaveCount(0);
+  await assertNoOverflow(page, `${label}/Split`);
+}
+
 export async function assertNoOverflow(page, label) {
   // Mobile Chrome can enlarge innerWidth to fit overflowing content. Compare
   // against the configured device width, which cannot grow with that content.

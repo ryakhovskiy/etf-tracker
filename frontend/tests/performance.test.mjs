@@ -26,7 +26,7 @@ afterEach(() => { cleanup(); sessionStorage.clear(); window.localStorage.clear()
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
 const p = {
  dates: ['2026-10-01','2026-11-01'], series: [{ instrumentId: 1, ticker: 'AAPL', name: 'Apple', values: ['100.00','110.00'] }, { instrumentId: 2, ticker: 'SAP', name: 'SAP', values: ['100.00','100.00'] }],
- totals: ['200.00','210.00'], invested: '200.00', atPurchase: { value: '210.00', performance: '10.00', performancePct: '5.00' }, current: null,
+ totals: ['200.00','210.00'], investedTotals: ['150.00','200.00'], invested: '200.00', atPurchase: { value: '210.00', performance: '10.00', performancePct: '5.00' }, current: null,
 };
 const current = {
  value: '220.00', performance: '20.00', performancePct: '10.00', asOfFrom: '2026-11-03', asOfTo: '2026-11-04', lastFetchedAt: '2026-11-04T13:32:00Z', partial: true, chartPoint: true,
@@ -36,9 +36,9 @@ const estimate = (needed = 2, remaining = 10, extra = {}) => ({ requestsNeeded: 
 const mountFetch = (performance = p, reload = async () => {}) => render(React.createElement(CurrentValueFetch, { id: '1', performance, reload }));
 
 const fullSelection = {...p,current};
-const appleSelection = {...p,series:[p.series[0]],invested:'100.00',totals:['100.00','110.00'],atPurchase:{value:'110.00',performance:'10.00',performancePct:'10.00'},current:{...current,value:'120.00',performance:'20.00',performancePct:'20.00',partial:false,items:[current.items[0]],asOfFrom:'2026-11-04'}};
-const sapSelection = {...p,series:[p.series[1]],invested:'100.00',totals:['100.00','100.00'],atPurchase:{value:'100.00',performance:'0.00',performancePct:'0.00'},current:null};
-const emptySelection = {dates:[],series:[],totals:[],invested:'0.00',atPurchase:{value:'0.00',performance:'0.00',performancePct:null},current:null};
+const appleSelection = {...p,series:[p.series[0]],invested:'100.00',investedTotals:['50.00','100.00'],totals:['100.00','110.00'],atPurchase:{value:'110.00',performance:'10.00',performancePct:'10.00'},current:{...current,value:'120.00',performance:'20.00',performancePct:'20.00',partial:false,items:[current.items[0]],asOfFrom:'2026-11-04'}};
+const sapSelection = {...p,series:[p.series[1]],invested:'100.00',investedTotals:['100.00','100.00'],totals:['100.00','100.00'],atPurchase:{value:'100.00',performance:'0.00',performancePct:'0.00'},current:null};
+const emptySelection = {dates:[],series:[],totals:[],investedTotals:[],invested:'0.00',atPurchase:{value:'0.00',performance:'0.00',performancePct:null},current:null};
 function selectionAPI(t,override=()=>undefined){
  const calls=[];
  t.mock.method(globalThis,'fetch',async(url,init)=>{
@@ -61,6 +61,7 @@ test('legend toggles remove positions and recalculate all five figures, quote me
  const calls=selectionAPI(t);
  const view=render(React.createElement(Dashboard,{id:'1'}));
  const legend=await screen.findByRole('group',{name:'Chart positions'});
+ fireEvent.click(within(screen.getByRole('group',{name:'Chart mode'})).getByRole('button',{name:'Split',exact:true}));
  await waitFor(()=>assert.equal(view.container.querySelectorAll('path.recharts-area-area').length,4));
  assert.equal(figureValue('Total invested'),'200,00 €');
  fireEvent.change(screen.getByRole('combobox',{name:'Chart time period'}),{target:{value:'6'}});
@@ -97,6 +98,41 @@ test('legend toggles remove positions and recalculate all five figures, quote me
  assert.equal(figureValue('Current performance'),'▲ +20,00 € (+10,00 %)');
  assert.equal(within(legend).getByRole('button',{name:'Apple',exact:true}).getAttribute('aria-pressed'),'true');
  assert.equal(calls.some(call=>call.init.method==='POST'||call.init.method==='DELETE'),false);
+});
+
+test('All mode updates its invested line and keeps legend controls available when selection is empty',async t=>{
+ t.mock.method(HTMLElement.prototype,'getBoundingClientRect',()=>({x:0,y:0,left:0,top:0,right:900,bottom:340,width:900,height:340}));
+ const calls=selectionAPI(t);
+ const {container}=render(React.createElement(Dashboard,{id:'1'}));
+ const legend=within(await screen.findByRole('group',{name:'Chart positions'}));
+ const apple=legend.getByRole('button',{name:'Apple',exact:true});
+ const sap=legend.getByRole('button',{name:'SAP',exact:true});
+ const investedPath=()=>container.querySelector('path.recharts-line-curve')?.getAttribute('d');
+
+ assert.equal(within(screen.getByRole('group',{name:'Chart mode'})).getByRole('button',{name:'All',exact:true}).getAttribute('aria-pressed'),'true');
+ fireEvent.change(screen.getByRole('combobox',{name:'Chart time period'}),{target:{value:'max'}});
+ await waitFor(()=>assert.ok(investedPath()));
+ const fullPath=investedPath();
+ assert.equal(figureValue('Total invested'),'200,00 €');
+
+ fireEvent.click(sap);
+ await waitFor(()=>assert.equal(figureValue('Total invested'),'100,00 €'));
+ await waitFor(()=>assert.ok(investedPath() && investedPath()!==fullPath));
+ assert.equal(sap.getAttribute('aria-pressed'),'false');
+ assert.ok(calls.some(call=>call.url.endsWith('/performance?instrumentIds=1')));
+
+ fireEvent.click(apple);
+ const chart=within(screen.getByRole('group',{name:'Holdings chart'}));
+ await chart.findByText('No positions selected. Use the legend to show a position.');
+ assert.equal(investedPath(),undefined);
+ assert.equal(apple.getAttribute('aria-pressed'),'false');
+ assert.equal(figureValue('Total invested'),'0,00 €');
+
+ fireEvent.click(sap);
+ await waitFor(()=>assert.ok(investedPath()));
+ assert.equal(figureValue('Total invested'),'100,00 €');
+ assert.equal(sap.getAttribute('aria-pressed'),'true');
+ assert.ok(calls.some(call=>call.url.endsWith('/performance?instrumentIds=2')));
 });
 
 test('rapid toggles ignore stale responses and preserve the most recent selection',async t=>{
@@ -235,6 +271,7 @@ test('interrupted fetch reloads quotes already saved', async t => {
 
 test('current chart point uses a dashed segment and marker with per-instrument tooltip sources', async () => {
  const performance = {...p,current};
+ delete performance.investedTotals;
  const points = chartData(performance);
  assert.equal(points.length,3);assert.equal(points[2].date,Date.parse('2026-11-04T00:00:00Z'));
  assert.equal(points[2].i1,null);assert.equal(points[2].c1,120);assert.equal(points[1].c1,110);assert.equal(points[0].c1,null);

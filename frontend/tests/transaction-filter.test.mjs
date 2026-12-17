@@ -30,7 +30,7 @@ const SERIES = [
 const performanceFor = ids => {
   const series = SERIES.filter(item => ids === null || ids.includes(item.instrumentId)).map(item => ({ ...item, values: ['100.00', '110.00'] }));
   const sum = series.length * 100;
-  return { dates: ['2026-10-01', '2026-11-01'], series, totals: [`${sum}.00`, `${series.length * 110}.00`], invested: `${sum}.00`, atPurchase: { value: `${series.length * 110}.00`, performance: `${series.length * 10}.00`, performancePct: '10.00' }, current: null };
+  return { dates: ['2026-10-01', '2026-11-01'], series, totals: [`${sum}.00`, `${series.length * 110}.00`], investedTotals: [`${sum}.00`, `${sum}.00`], invested: `${sum}.00`, atPurchase: { value: `${series.length * 110}.00`, performance: `${series.length * 10}.00`, performancePct: '10.00' }, current: null };
 };
 const idsOf = url => { const raw = new URL(url, 'http://localhost').searchParams.get('instrumentIds'); return raw === null ? null : raw === '' ? [] : raw.split(',').map(Number); };
 

@@ -33,6 +33,7 @@ export async function mockFavorites(page, { ids = [1, 2], refresh = false, large
     // Reproduce the amounts from debug/current.jpg: these used to run out of
     // the Current performance tile at phone widths.
     result.invested = '36553.92';
+    result.investedTotals = ['12000.00', '24000.00', '36553.92'];
     result.atPurchase = { value: '45446.26', performance: '8892.34', performancePct: '24.33' };
     result.current = { ...result.current, value: '44026.43', performance: '7472.51', performancePct: '20.44' };
     return route.fulfill({ json: result });

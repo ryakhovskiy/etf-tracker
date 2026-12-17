@@ -227,7 +227,7 @@ test('ticker and holdings charts restore the same saved preset and retain portfo
   assert.equal(selector.value, 'max');
   assert.match(text(screen.getByTestId('period-change')), /\+17,29 €.*\+69,16 %/);
   ticker.unmount();
-  render(React.createElement(HoldingsChart, { performance: { dates: [chart.from, chart.to], totals: ['25', '42.29'], invested: '25', current: null, series: [{ instrumentId: 1, name: 'Title', values: ['25', '42.29'] }] } }));
+  render(React.createElement(HoldingsChart, { performance: { dates: [chart.from, chart.to], totals: ['25', '42.29'], investedTotals: ['25.00', '25.00'], invested: '25.00', current: null, series: [{ instrumentId: 1, name: 'Title', values: ['25', '42.29'] }] } }));
   assert.equal(screen.getByRole('combobox', { name: 'Chart time period' }).value, 'max');
   assert.equal(within(screen.getByRole('group', { name: 'Chart navigation' })).getAllByRole('button').length, 5);
 });

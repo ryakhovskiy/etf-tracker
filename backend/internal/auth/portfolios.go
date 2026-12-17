@@ -41,6 +41,8 @@ func storeError(w http.ResponseWriter, err error) {
 		apiError(w, 404, "NOT_FOUND", "Portfolio or item not found.")
 	case errors.Is(err, database.ErrFavoritesStale):
 		apiError(w, 409, "FAVORITES_STALE", err.Error())
+	case errors.Is(err, database.ErrPortfoliosStale):
+		apiError(w, 409, "PORTFOLIOS_STALE", err.Error())
 	case errors.Is(err, database.ErrNameTaken):
 		apiError(w, 409, "NAME_TAKEN", err.Error())
 	case errors.Is(err, database.ErrInvalid):
@@ -94,13 +96,33 @@ func portfolioID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	return id, true
 }
 func (h *Handler) registerPortfolioRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/portfolios", h.protected(func(w http.ResponseWriter, r *http.Request, user string) {
-		list, err := h.store.Portfolios(r.Context(), user)
+	list := func(w http.ResponseWriter, r *http.Request, user string) {
+		portfolios, err := h.store.Portfolios(r.Context(), user)
 		if err != nil {
 			storeError(w, err)
 			return
 		}
-		httpapi.JSON(w, 200, map[string]any{"portfolios": list, "limit": h.store.Limits().Portfolios})
+		httpapi.JSON(w, 200, map[string]any{"portfolios": portfolios, "limit": h.store.Limits().Portfolios})
+	}
+	mux.HandleFunc("GET /api/portfolios", h.protected(list))
+	// Only PUT is registered on this literal path, so it cannot clash with the
+	// {id} patterns (GET, PATCH, DELETE).
+	mux.HandleFunc("PUT /api/portfolios/order", h.protected(func(w http.ResponseWriter, r *http.Request, user string) {
+		var body struct {
+			IDs []int64 `json:"portfolioIds"`
+		}
+		if !decodeBody(w, r, &body) {
+			return
+		}
+		if body.IDs == nil {
+			apiError(w, 400, "INVALID_BODY", "portfolioIds is required.")
+			return
+		}
+		if err := h.store.ReorderPortfolios(r.Context(), user, body.IDs); err != nil {
+			storeError(w, err)
+			return
+		}
+		list(w, r, user)
 	}))
 	save := func(w http.ResponseWriter, r *http.Request, user string) {
 		var id int64

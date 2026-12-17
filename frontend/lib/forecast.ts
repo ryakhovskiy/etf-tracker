@@ -9,8 +9,13 @@ export type Scenario = typeof scenarios[number];
 export const scenarioLabels: Record<Scenario, string> = { OPTIMISTIC: "Optimistic", REALISTIC: "Realistic", NORMAL: "Normal", PESSIMISTIC: "Pessimistic" };
 export const defaultRates: Record<Scenario, string> = { OPTIMISTIC: "7.00", REALISTIC: "5.00", NORMAL: "2.00", PESSIMISTIC: "-3.00" };
 export const defaultScenario: Scenario = "REALISTIC";
+/** Year tiles at these absolute years; beyond 2070 every 5th year follows, and the end year always gets one. */
 export const tileYears = [2031, 2041, 2046, 2051, 2056, 2061, 2065, 2070];
-export const forecastEnd = "2070-12-31";
+export const tileYearStep = 5;
+/** The forecast length in whole years. The default 44 from a December start ends in December 2070, the former fixed end. */
+export const defaultHorizonYears = 44;
+export const horizonMin = 5;
+export const horizonMax = 60;
 export const savingMin = 1;
 export const savingMax = 5000;
 export const rateMin = -50;
@@ -24,7 +29,7 @@ export type ForecastItem = {
   invested: string; dividendsReceived: string;
 };
 export type ForecastBasis = { asOf: string; invested: string; dividendsReceived: string; dividendsIncomplete: boolean; items: ForecastItem[] };
-export type ForecastSettings = { scenario: Scenario; rates: Record<Scenario, string>; savings: { instrumentId: number; amount: string }[] };
+export type ForecastSettings = { scenario: Scenario; rates: Record<Scenario, string>; savings: { instrumentId: number; amount: string }[]; horizonYears: number };
 
 export type Parsed = { value: string | null; error: string | null };
 
@@ -50,6 +55,24 @@ export function parseRate(raw: string): Parsed {
   return { value: d.toFixed(2), error: null };
 }
 
+/** The forecast length in years: trimmed digits only (1 or 2 of them, so `05` reads as 5), then 5 to 60. No sign, decimals, exponent or separators. */
+export function parseHorizon(raw: string): { value: number | null; error: string | null } {
+  const text = raw.trim();
+  const error = `Enter a whole number of years from ${horizonMin} to ${horizonMax}.`;
+  if (!/^\d{1,2}$/.test(text)) return { value: null, error };
+  const years = Number(text);
+  return years < horizonMin || years > horizonMax ? { value: null, error } : { value: years, error: null };
+}
+
+/** The saved length of a settings response; an absent or out-of-range field (older server, old fixtures) counts as the default. */
+export function settingsHorizon(settings: { horizonYears?: unknown }): number {
+  const years = settings.horizonYears;
+  return typeof years === "number" && Number.isInteger(years) && years >= horizonMin && years <= horizonMax ? years : defaultHorizonYears;
+}
+
+/** The last day of the projection: today plus whole years, with addMonths' day clamping. */
+export const horizonEnd = (start: string, years: number) => addMonths(start, 12 * years);
+
 const pad = (n: number) => String(n).padStart(2, "0");
 
 /** start + k calendar months, same day of month clamped to the month's end, always computed from start. */
@@ -63,7 +86,7 @@ export function addMonths(start: string, k: number): string {
 }
 
 /** The largest k with addMonths(start, k) <= end. */
-export function monthCount(start: string, end = forecastEnd): number {
+export function monthCount(start: string, end: string): number {
   if (start > end) return 0;
   const [sy, sm] = start.split("-").map(Number), [ey, em] = end.split("-").map(Number);
   let k = (ey - sy) * 12 + (em - sm);
@@ -106,6 +129,9 @@ export type ProjectionInput = {
   savings: Record<number, string | null | undefined>;
   invested: string;
   dividendsReceived: string;
+  /** Forecast length in years (default 44): the rows run k = 0..12 × years. */
+  horizonYears?: number;
+  /** An explicit last day instead of the horizon (tests); the horizon is ignored when it is given. */
   end?: string;
 };
 
@@ -122,7 +148,7 @@ const positive = (raw: string | null | undefined) => {
 export function project(input: ProjectionInput): Projection {
   const r = new Decimal(input.rate).div(1200);
   const growth = r.add(1);
-  const K = monthCount(input.start, input.end);
+  const K = input.end ? monthCount(input.start, input.end) : 12 * (input.horizonYears ?? defaultHorizonYears);
   const included: (ProjectionItem & { price0: Decimal; units0: Decimal; saving: Decimal; yieldYear: Decimal; base: ProjectionBase })[] = [];
   const excluded: ProjectionItem[] = [];
   for (const item of input.items) {
@@ -175,12 +201,19 @@ export function project(input: ProjectionInput): Projection {
   };
 }
 
-/** One tile per tile year after the start year: the figures of that year's last row. */
+/** The years that get a tile: the fixed list, then every 5th year after its last, within (startYear, endYear], and always endYear. */
+export function tileYearsFor(startYear: number, endYear: number): number[] {
+  const years = [...tileYears];
+  for (let year = tileYears[tileYears.length - 1] + tileYearStep; year <= endYear; year += tileYearStep) years.push(year);
+  years.push(endYear);
+  return [...new Set(years)].filter(year => year > startYear && year <= endYear).sort((a, b) => a - b);
+}
+
+/** One tile per tile year: the figures of that year's last row (the end year's tile is the last row). */
 function yearTiles(rows: ProjectionRow[], start: string): Tile[] {
-  const startYear = Number(start.slice(0, 4));
+  const startYear = Number(start.slice(0, 4)), endYear = Number(rows[rows.length - 1].date.slice(0, 4));
   const tiles: Tile[] = [];
-  for (const year of tileYears) {
-    if (year <= startYear) continue;
+  for (const year of tileYearsFor(startYear, endYear)) {
     const row = rows.filter(candidate => candidate.date.startsWith(`${year}-`)).at(-1);
     if (!row) continue;
     tiles.push({ year, date: row.date, invested: row.invested, volume: row.total, dividends: row.dividends, withDividends: new Decimal(row.total).add(row.dividends).toFixed() });
@@ -229,7 +262,7 @@ export function forecastChartData(projection: Projection) {
 }
 
 /** Builds the PUT body: empty and zero savings are omitted, savings of unknown instruments are dropped. */
-export function settingsBody(scenario: Scenario, rates: Record<Scenario, string>, savings: Record<number, string>, instrumentIds: number[]): ForecastSettings {
+export function settingsBody(scenario: Scenario, rates: Record<Scenario, string>, savings: Record<number, string>, instrumentIds: number[], horizonYears: number = defaultHorizonYears): ForecastSettings {
   const out: ForecastSettings["savings"] = [];
   for (const id of instrumentIds) {
     const parsed = parseSaving(savings[id] ?? "");
@@ -237,7 +270,7 @@ export function settingsBody(scenario: Scenario, rates: Record<Scenario, string>
   }
   const normalized = { ...rates };
   for (const s of scenarios) normalized[s] = parseRate(rates[s]).value ?? rates[s];
-  return { scenario, rates: normalized, savings: out };
+  return { scenario, rates: normalized, savings: out, horizonYears };
 }
 
 /** Display only: units below 1000 show exactly 1 decimal (`2,0`), from 1000 on none (`1.000`), de-DE grouping. Rounds half-up from the exact value; the projection itself is never rounded. */

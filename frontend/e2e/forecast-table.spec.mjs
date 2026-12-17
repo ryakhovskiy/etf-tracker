@@ -102,4 +102,60 @@ for (const theme of themes) {
     expect(unexpected).toEqual([]);
     expect(errors).toEqual([]);
   });
+
+  test(`${theme} forecast horizon updates the chart and paginated end date without page overflow`, async ({ page }) => {
+    await page.addInitScript(value => localStorage.setItem('holdings.theme', value), theme);
+    const unexpected = await mockAPI(page);
+    const errors = captureBrowserErrors(page);
+    await page.goto('/portfolios/1/forecast');
+    await ready(page, 'forecast');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+
+    const forecast = page.getByTestId('forecast');
+    const input = forecast.getByRole('textbox', { name: 'Forecast length in years, from 5 to 60' });
+    const period = forecast.getByLabel('Visible chart period');
+    const monthly = forecast.getByRole('region', { name: 'Monthly projection', exact: true });
+    const lastDate = monthly.getByTestId('forecast-row').last().getByRole('rowheader');
+    const next = monthly.getByRole('button', { name: 'Next', exact: true });
+    const save = forecast.getByRole('button', { name: 'Save', exact: true });
+    const label = `${theme}/${page.viewportSize().width}px`;
+    await expect(input).toHaveAttribute('inputmode', 'numeric');
+    await monthly.getByLabel('Rows per page').selectOption('250');
+    async function checkHorizon(years, end, pageCount) {
+      await expect(input).toHaveValue(String(years));
+      await expect(input).toHaveAccessibleDescription(`Until ${end}`);
+      await expect(period).toHaveText(`13.11.2026 – ${end}`);
+      await expect(forecast.getByRole('list', { name: 'Projection by year' }).getByRole('heading').last()).toHaveText(end.slice(-4));
+      await expect(monthly.getByText(`Page 1 of ${pageCount}`, { exact: true })).toBeVisible();
+      await assertNoOverflow(page, `${label}/${years} years`);
+    }
+
+    await checkHorizon(44, '13.11.2070', 3);
+    await expect(save).toBeDisabled();
+    await input.fill('60');
+    await checkHorizon(60, '13.11.2086', 3);
+    await expect(save).toBeEnabled();
+    await next.click();
+    await next.click();
+    await expect(lastDate).toHaveText('13.11.2086');
+    await expect(next).toBeDisabled();
+
+    await input.press('Home');
+    await input.press('Shift+End');
+    await input.press('5');
+    await expect(input).toBeFocused();
+    await checkHorizon(5, '13.11.2031', 1);
+    await expect(lastDate).toHaveText('13.11.2031');
+    await expect(next).toBeDisabled();
+
+    await input.fill('61');
+    await expect(input).toHaveAttribute('aria-invalid', 'true');
+    await expect(input).toHaveAccessibleDescription('Enter a whole number of years from 5 to 60.');
+    await expect(forecast.getByTestId('forecast-horizon-message')).toBeVisible();
+    await expect(monthly).toHaveCount(0);
+    await expect(save).toBeDisabled();
+    await assertNoOverflow(page, `${label}/invalid length`);
+    expect(unexpected).toEqual([]);
+    expect(errors).toEqual([]);
+  });
 }

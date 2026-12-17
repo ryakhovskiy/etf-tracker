@@ -22,9 +22,10 @@ type forecastQASaving struct {
 }
 
 type forecastQASettings struct {
-	Scenario string             `json:"scenario"`
-	Rates    map[string]string  `json:"rates"`
-	Savings  []forecastQASaving `json:"savings"`
+	Scenario     string             `json:"scenario"`
+	Rates        map[string]string  `json:"rates"`
+	Savings      []forecastQASaving `json:"savings"`
+	HorizonYears int                `json:"horizonYears"`
 }
 
 func forecastQADefaults() forecastQASettings {
@@ -33,7 +34,8 @@ func forecastQADefaults() forecastQASettings {
 		Rates: map[string]string{
 			"OPTIMISTIC": "7.00", "REALISTIC": "5.00", "NORMAL": "2.00", "PESSIMISTIC": "-3.00",
 		},
-		Savings: []forecastQASaving{},
+		Savings:      []forecastQASaving{},
+		HorizonYears: 44,
 	}
 }
 
@@ -72,7 +74,7 @@ func TestForecastQARoutesRequireSessionAndOwner(t *testing.T) {
 	for _, route := range []struct{ method, suffix, body string }{
 		{"GET", "/forecast", ""},
 		{"GET", "/forecast-settings", ""},
-		{"PUT", "/forecast-settings", `{"scenario":"REALISTIC","rates":{"OPTIMISTIC":"7","REALISTIC":"5","NORMAL":"2","PESSIMISTIC":"-3"},"savings":[]}`},
+		{"PUT", "/forecast-settings", `{"scenario":"REALISTIC","rates":{"OPTIMISTIC":"7","REALISTIC":"5","NORMAL":"2","PESSIMISTIC":"-3"},"savings":[],"horizonYears":60}`},
 	} {
 		t.Run(route.method+route.suffix, func(t *testing.T) {
 			forecastQAJSON[forecastQAError](t, featureRequest(handler, route.method, path+route.suffix, route.body), http.StatusUnauthorized)
@@ -110,10 +112,12 @@ func TestForecastQASettingsValidationAndAtomicReplacement(t *testing.T) {
 	initial.Scenario = "PESSIMISTIC"
 	initial.Rates["OPTIMISTIC"], initial.Rates["PESSIMISTIC"] = "50", "-50"
 	initial.Savings = []forecastQASaving{{2, "5000"}, {1, "1"}}
+	initial.HorizonYears = 5
 	saved := forecastQADefaults()
 	saved.Scenario = "PESSIMISTIC"
 	saved.Rates["OPTIMISTIC"], saved.Rates["PESSIMISTIC"] = "50.00", "-50.00"
 	saved.Savings = []forecastQASaving{{1, "1.00"}, {2, "5000.00"}}
+	saved.HorizonYears = 5
 	assertSettings(t, put(t, initial), saved)
 	assertSettings(t, request("GET", ""), saved)
 
@@ -134,6 +138,10 @@ func TestForecastQASettingsValidationAndAtomicReplacement(t *testing.T) {
 		{"unknown scenario", "scenario", func(s *forecastQASettings) { s.Scenario = "UNKNOWN" }},
 		{"duplicate instrument", "savings[1].instrumentId", func(s *forecastQASettings) { s.Savings[1].InstrumentID = 1 }},
 		{"instrument outside portfolio", "savings[1].instrumentId", func(s *forecastQASettings) { s.Savings[1].InstrumentID = 7 }},
+		{"horizon below minimum", "horizonYears", func(s *forecastQASettings) { s.HorizonYears = 4 }},
+		{"horizon above maximum", "horizonYears", func(s *forecastQASettings) { s.HorizonYears = 61 }},
+		{"zero horizon", "horizonYears", func(s *forecastQASettings) { s.HorizonYears = 0 }},
+		{"negative horizon", "horizonYears", func(s *forecastQASettings) { s.HorizonYears = -1 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Include valid edits before the invalid field so partial writes are observable.
@@ -144,6 +152,9 @@ func TestForecastQASettingsValidationAndAtomicReplacement(t *testing.T) {
 			out := forecastQAJSON[forecastQAError](t, put(t, attempt), http.StatusBadRequest)
 			if out.Error.Code != "INVALID_FORECAST_SETTINGS" || out.Error.Message != "Check the highlighted fields." || out.Error.Fields[tc.field] == "" {
 				t.Errorf("want validation for %s, got %+v", tc.field, out)
+			}
+			if tc.field == "horizonYears" && out.Error.Fields[tc.field] != "Enter a whole number of years from 5 to 60." {
+				t.Errorf("unexpected horizon validation message: %+v", out)
 			}
 			assertSettings(t, request("GET", ""), saved)
 		})
@@ -163,6 +174,46 @@ func TestForecastQASettingsValidationAndAtomicReplacement(t *testing.T) {
 		assertSettings(t, request("GET", ""), saved)
 	})
 
+	const changedSettingsJSON = `{"scenario":"NORMAL","rates":{"OPTIMISTIC":"7","REALISTIC":"10","NORMAL":"2","PESSIMISTIC":"-3"},"savings":[{"instrumentId":2,"amount":"70"}],%s}`
+	t.Run("non-integer horizons are invalid bodies and preserve settings", func(t *testing.T) {
+		for _, bad := range []string{
+			`"10"`, "10.5", "10.0", "1e1", "{}", "[]", "true",
+			"99999999999999999999999.1", "99999999999999999999999e-2",
+			"-99999999999999999999999.5", "99999999999999999999999E2",
+		} {
+			body := fmt.Sprintf(changedSettingsJSON, `"horizonYears":`+bad)
+			out := forecastQAJSON[forecastQAError](t, request("PUT", body), http.StatusBadRequest)
+			if out.Error.Code != "INVALID_BODY" {
+				t.Errorf("horizon %q: want INVALID_BODY, got %+v", bad, out)
+			}
+			assertSettings(t, request("GET", ""), saved)
+		}
+	})
+
+	t.Run("integer horizon overflow is a field error and preserves settings", func(t *testing.T) {
+		for _, raw := range []string{"9223372036854775808", "-9223372036854775809", "99999999999999999999999", "-99999999999999999999999"} {
+			t.Run(raw, func(t *testing.T) {
+				body := fmt.Sprintf(changedSettingsJSON, `"horizonYears":`+raw)
+				out := forecastQAJSON[forecastQAError](t, request("PUT", body), http.StatusBadRequest)
+				if out.Error.Code != "INVALID_FORECAST_SETTINGS" ||
+					out.Error.Fields["horizonYears"] != "Enter a whole number of years from 5 to 60." {
+					t.Errorf("want an out-of-range horizon field error, got %+v", out)
+				}
+				assertSettings(t, request("GET", ""), saved)
+			})
+		}
+	})
+
+	t.Run("a duplicate horizon with an invalid occurrence rejects the whole body", func(t *testing.T) {
+		for _, fields := range []string{`"horizonYears":"10","horizonYears":10`, `"horizonYears":10,"horizonYears":"10"`} {
+			out := forecastQAJSON[forecastQAError](t, request("PUT", fmt.Sprintf(changedSettingsJSON, fields)), http.StatusBadRequest)
+			if out.Error.Code != "INVALID_BODY" {
+				t.Errorf("%s: want INVALID_BODY, got %+v", fields, out)
+			}
+			assertSettings(t, request("GET", ""), saved)
+		}
+	})
+
 	t.Run("savings list is required", func(t *testing.T) {
 		for _, bad := range []string{
 			`{"scenario":"REALISTIC","rates":{"OPTIMISTIC":"7","REALISTIC":"5","NORMAL":"2","PESSIMISTIC":"-3"}}`,
@@ -180,8 +231,32 @@ func TestForecastQASettingsValidationAndAtomicReplacement(t *testing.T) {
 	replacement.Scenario = "NORMAL"
 	replacement.Rates["NORMAL"] = "5.37"
 	replacement.Savings = []forecastQASaving{{2, "123.45"}}
+	replacement.HorizonYears = 60
 	assertSettings(t, put(t, replacement), replacement)
 	assertSettings(t, request("GET", ""), replacement)
+
+	t.Run("old clients preserve the horizon and still replace the other settings", func(t *testing.T) {
+		for _, tc := range []struct{ name, field string }{{"omitted", ""}, {"null", `,"horizonYears":null`}} {
+			t.Run(tc.name, func(t *testing.T) {
+				assertSettings(t, put(t, replacement), replacement)
+				p, err := h.store.SavePortfolio(t.Context(), "google-user-1", 0, "Fresh "+tc.name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				body := `{"scenario":"OPTIMISTIC","rates":{"OPTIMISTIC":"8","REALISTIC":"5","NORMAL":"2","PESSIMISTIC":"-3"},"savings":[]` + tc.field + "}"
+				want := forecastQADefaults()
+				want.Scenario = "OPTIMISTIC"
+				want.Rates["OPTIMISTIC"] = "8.00"
+				freshPath := fmt.Sprintf("/api/portfolios/%d/forecast-settings", p.ID)
+				assertSettings(t, featureRequest(handler, "PUT", freshPath, body, cookies...), want)
+				assertSettings(t, featureRequest(handler, "GET", freshPath, "", cookies...), want)
+				want.HorizonYears = 60
+				assertSettings(t, request("PUT", body), want)
+				assertSettings(t, request("GET", ""), want)
+			})
+		}
+	})
+
 	assertSettings(t, put(t, forecastQADefaults()), forecastQADefaults())
 	assertSettings(t, request("GET", ""), forecastQADefaults())
 }
@@ -288,7 +363,12 @@ func TestForecastQABasisValuationAndDividendHistory(t *testing.T) {
 	forecastQASaveDividends(t, h, clock.Now(), 2, "USD",
 		marketdata.DividendEvent{ExDate: "2026-01-05", AmountPerShare: "0.50"}, // 4 × 0.50 × 0.9231 = 1.8462 EUR
 	)
-	basis := forecastQAJSON[forecastQABasis](t, featureRequest(handler, "GET", path+"/forecast", "", cookies...), http.StatusOK)
+	response := featureRequest(handler, "GET", path+"/forecast", "", cookies...)
+	basis := forecastQAJSON[forecastQABasis](t, response, http.StatusOK)
+	basisJSON := forecastQAJSON[map[string]json.RawMessage](t, response, http.StatusOK)
+	if _, exists := basisJSON["horizonYears"]; exists {
+		t.Fatal("horizonYears belongs to forecast settings, not the forecast basis")
+	}
 	// Invested: 2 + 3 + 4 at 1 EUR. Dividends: 2.50 + 1 + 4 + 15 + 1.85.
 	if basis.AsOf != "2026-11-07" || basis.Invested != "9.00" || basis.DividendsReceived != "24.35" || !basis.DividendsIncomplete {
 		t.Errorf("unexpected forecast totals: %+v", basis)

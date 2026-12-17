@@ -1,8 +1,11 @@
 package database
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
 	"regexp"
@@ -25,6 +28,12 @@ const (
 	forecastMinSavingE2 = 100    // EUR 1.00
 	forecastMaxSavingE2 = 500000 // EUR 5000.00
 	forecastMaxRateE2   = 5000   // 50.00 %
+
+	// The forecast length in whole years. The default must match the column
+	// default of migration 00021.
+	ForecastDefaultHorizonYears = 44
+	ForecastMinHorizonYears     = 5
+	ForecastMaxHorizonYears     = 60
 )
 
 var forecastScenarios = []string{ForecastOptimistic, ForecastRealistic, ForecastNormal, ForecastPessimistic}
@@ -235,6 +244,59 @@ type ForecastSettings struct {
 	Scenario string           `json:"scenario"`
 	Rates    ForecastRates    `json:"rates"`
 	Savings  []ForecastSaving `json:"savings"`
+	// HorizonYears is the forecast length in whole years. It is always set in a
+	// response; on a PUT, nil (omitted or null) keeps the stored value.
+	HorizonYears *int `json:"horizonYears"`
+}
+
+// horizonInput decodes horizonYears: a JSON integer only. One too large for int
+// is not a malformed body but a saturated, out-of-range value that
+// parseForecastSettings reports as a field error.
+type horizonInput int
+
+func (h *horizonInput) UnmarshalJSON(b []byte) error {
+	n, err := strconv.ParseInt(string(b), 10, strconv.IntSize)
+	// ParseInt reports a range error as soon as the digits overflow, before it
+	// sees a trailing fraction or exponent, so an overflow is accepted only for a
+	// token that is all digits (after an optional minus).
+	if err != nil && (!errors.Is(err, strconv.ErrRange) || !isInteger(b)) {
+		return fmt.Errorf("horizonYears must be a whole number")
+	}
+	*h = horizonInput(n)
+	return nil
+}
+
+// isInteger reports whether the JSON number token is an optional minus and digits.
+func isInteger(b []byte) bool {
+	b = bytes.TrimPrefix(b, []byte("-"))
+	for _, c := range b {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return len(b) > 0
+}
+
+// UnmarshalJSON decodes a settings body strictly (unknown keys are errors, as
+// with the API's body decoder) and reads horizonYears through horizonInput.
+func (s *ForecastSettings) UnmarshalJSON(b []byte) error {
+	type plain ForecastSettings
+	aux := struct {
+		plain
+		HorizonYears *horizonInput `json:"horizonYears"` // nil: omitted or null
+	}{}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&aux); err != nil {
+		return err
+	}
+	*s = ForecastSettings(aux.plain)
+	s.HorizonYears = nil
+	if aux.HorizonYears != nil {
+		n := int(*aux.HorizonYears)
+		s.HorizonYears = &n
+	}
+	return nil
 }
 
 // ForecastRates holds the growth rate in percent p.a. of each scenario. A
@@ -282,6 +344,7 @@ type forecastParsed struct {
 	scenario string
 	rates    map[string]int64
 	savings  []struct{ id, amount int64 }
+	horizon  *int // nil: keep the stored value
 }
 
 func forecastInvalid(fields map[string]string) error {
@@ -293,7 +356,7 @@ func forecastInvalid(fields map[string]string) error {
 // items belong to the portfolio is checked at the write.
 func parseForecastSettings(in ForecastSettings) (forecastParsed, error) {
 	fields := map[string]string{}
-	out := forecastParsed{scenario: in.Scenario, rates: map[string]int64{}}
+	out := forecastParsed{scenario: in.Scenario, rates: map[string]int64{}, horizon: in.HorizonYears}
 	known := false
 	for _, sc := range forecastScenarios {
 		known = known || sc == in.Scenario
@@ -312,6 +375,9 @@ func parseForecastSettings(in ForecastSettings) (forecastParsed, error) {
 		default:
 			out.rates[sc] = n
 		}
+	}
+	if h := in.HorizonYears; h != nil && (*h < ForecastMinHorizonYears || *h > ForecastMaxHorizonYears) {
+		fields["horizonYears"] = fmt.Sprintf("Enter a whole number of years from %d to %d.", ForecastMinHorizonYears, ForecastMaxHorizonYears)
 	}
 	if in.Savings == nil {
 		fields["savings"] = "Send the savings list, empty ([]) for none."
@@ -335,7 +401,7 @@ func parseForecastSettings(in ForecastSettings) (forecastParsed, error) {
 }
 
 // ForecastSettings returns the saved settings or, with nothing saved, the
-// defaults (Realistic; 7, 5, 2 and -3 percent) and no savings.
+// defaults (Realistic; 7, 5, 2 and -3 percent; 44 years) and no savings.
 func (s *Store) ForecastSettings(ctx context.Context, user string, id int64) (ForecastSettings, error) {
 	// One read transaction: owner, settings and savings come from the same snapshot.
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -359,13 +425,14 @@ type forecastQuerier interface {
 }
 
 func readForecastSettings(ctx context.Context, q forecastQuerier, id int64) (ForecastSettings, error) {
-	out := ForecastSettings{Scenario: ForecastRealistic, Savings: []ForecastSaving{}}
+	horizon := ForecastDefaultHorizonYears
+	out := ForecastSettings{Scenario: ForecastRealistic, Savings: []ForecastSaving{}, HorizonYears: &horizon}
 	rates := map[string]int64{}
 	for k, v := range forecastDefaultRatesE2 {
 		rates[k] = v
 	}
 	var r [4]int64
-	err := q.QueryRowContext(ctx, `SELECT scenario,rate_optimistic_e2,rate_realistic_e2,rate_normal_e2,rate_pessimistic_e2 FROM forecast_settings WHERE portfolio_id=?`, id).Scan(&out.Scenario, &r[0], &r[1], &r[2], &r[3])
+	err := q.QueryRowContext(ctx, `SELECT scenario,rate_optimistic_e2,rate_realistic_e2,rate_normal_e2,rate_pessimistic_e2,horizon_years FROM forecast_settings WHERE portfolio_id=?`, id).Scan(&out.Scenario, &r[0], &r[1], &r[2], &r[3], &horizon)
 	switch {
 	case err == sql.ErrNoRows:
 	case err != nil:
@@ -424,8 +491,13 @@ func (s *Store) SaveForecastSettings(ctx context.Context, user string, id int64,
 		if len(fields) > 0 {
 			return forecastInvalid(fields)
 		}
-		if _, err := c.ExecContext(ctx, `INSERT INTO forecast_settings(portfolio_id,scenario,rate_optimistic_e2,rate_realistic_e2,rate_normal_e2,rate_pessimistic_e2,updated_at) VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(portfolio_id) DO UPDATE SET scenario=excluded.scenario,rate_optimistic_e2=excluded.rate_optimistic_e2,rate_realistic_e2=excluded.rate_realistic_e2,rate_normal_e2=excluded.rate_normal_e2,rate_pessimistic_e2=excluded.rate_pessimistic_e2,updated_at=CURRENT_TIMESTAMP`,
-			id, p.scenario, p.rates[ForecastOptimistic], p.rates[ForecastRealistic], p.rates[ForecastNormal], p.rates[ForecastPessimistic]); err != nil {
+		// A nil horizon inserts the default and, on an update, keeps the stored value.
+		var horizon any
+		if p.horizon != nil {
+			horizon = *p.horizon
+		}
+		if _, err := c.ExecContext(ctx, `INSERT INTO forecast_settings(portfolio_id,scenario,rate_optimistic_e2,rate_realistic_e2,rate_normal_e2,rate_pessimistic_e2,horizon_years,updated_at) VALUES(?,?,?,?,?,?,COALESCE(?,?),CURRENT_TIMESTAMP) ON CONFLICT(portfolio_id) DO UPDATE SET scenario=excluded.scenario,rate_optimistic_e2=excluded.rate_optimistic_e2,rate_realistic_e2=excluded.rate_realistic_e2,rate_normal_e2=excluded.rate_normal_e2,rate_pessimistic_e2=excluded.rate_pessimistic_e2,horizon_years=COALESCE(?,forecast_settings.horizon_years),updated_at=CURRENT_TIMESTAMP`,
+			id, p.scenario, p.rates[ForecastOptimistic], p.rates[ForecastRealistic], p.rates[ForecastNormal], p.rates[ForecastPessimistic], horizon, ForecastDefaultHorizonYears, horizon); err != nil {
 			return err
 		}
 		if _, err := c.ExecContext(ctx, `DELETE FROM forecast_savings WHERE portfolio_id=?`, id); err != nil {

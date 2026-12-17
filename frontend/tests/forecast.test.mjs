@@ -55,6 +55,10 @@ const totals = () => table().getAllByRole('row').slice(2, 4)
 const headerRows = () => [...screen.getByRole('table').tHead.rows].map(row => [...row.cells].map(text));
 const tile = year => screen.getByRole('heading', { name: String(year), exact: true }).closest('li');
 const tileValues = year => [...tile(year).querySelectorAll('dd')].map(text);
+const horizonLabel = 'Forecast length in years, from 5 to 60';
+const visiblePeriod = () => text(screen.getByLabelText('Visible chart period'));
+const lastRowDate = () => text(within(screen.getAllByTestId('forecast-row').at(-1)).getByRole('rowheader'));
+const tileHeadings = () => within(screen.getByRole('list', { name: 'Projection by year' })).getAllByRole('heading').map(text);
 
 function fetchForecast(t, { data = basis, settings = defaults, put } = {}) {
   return t.mock.method(globalThis, 'fetch', async (url, init) => {
@@ -64,7 +68,7 @@ function fetchForecast(t, { data = basis, settings = defaults, put } = {}) {
         assert.ok(put, 'unexpected forecast settings write');
         return put(JSON.parse(init.body));
       }
-      return json(settings);
+      return json(typeof settings === 'function' ? settings() : settings);
     }
     // The full workspace keeps other panels mounted. Only Forecast uses data in this fixture.
     return json({ error: { code: 'UNEXPECTED_ENDPOINT', message: 'Unexpected fixture request' } }, 404);
@@ -174,6 +178,7 @@ test('validates drafts and saves the selected scenario and normalized amounts as
   assert.deepEqual(writes, [{
     scenario: 'NORMAL', rates: { ...defaults.rates, NORMAL: '-2.50' },
     savings: [{ instrumentId: 1, amount: '123.45' }],
+    horizonYears: 44,
   }]);
   assert.equal(save.disabled, true);
 });
@@ -206,8 +211,7 @@ test('tiles show only future years and complete dividend data needs no notice', 
   fetchForecast(t, { data: { ...basis, asOf: '2046-03-15' } });
   mountForecast();
   await ready();
-  const list = within(screen.getByRole('list', { name: 'Projection by year' }));
-  assert.deepEqual(list.getAllByRole('heading').map(text), ['2051', '2056', '2061', '2065', '2070']);
+  assert.deepEqual(tileHeadings(), ['2051', '2056', '2061', '2065', '2070', '2075', '2080', '2085', '2090']);
   assert.equal(screen.queryByText(/Dividend figures may be incomplete/) === null, true);
 });
 
@@ -220,15 +224,114 @@ test('the chart starts at Max regardless of dashboard storage and retains indepe
   const period = chart.getByRole('combobox', { name: 'Chart time period' });
   const span = () => text(chart.getByLabelText('Visible chart period'));
   assert.equal(period.value, 'max');
-  assert.equal(span(), '15.12.2026 – 31.12.2070');
+  assert.equal(screen.getByRole('textbox', { name: horizonLabel }).value, '44');
+  assert.equal(span(), '15.12.2026 – 15.12.2070');
   fireEvent.click(chart.getByRole('button', { name: 'Zoom in' }));
   assert.equal(period.value, 'custom');
   const zoomed = span();
   fireEvent.click(chart.getByRole('button', { name: 'Pan left' }));
   assert.notEqual(span(), zoomed);
+  edit(horizonLabel, '5');
+  assert.equal(period.value, 'custom');
+  assert.equal(span(), '15.12.2026 – 15.12.2031');
+  assert.equal(chart.getByRole('button', { name: 'Pan right' }).disabled, true);
   fireEvent.change(period, { target: { value: '6' } });
   assert.equal(period.value, '6');
+  assert.equal(span(), '15.06.2031 – 15.12.2031');
   assert.equal(window.localStorage.getItem(chartPeriodStorageKey), '3');
+});
+
+test('a saved forecast length controls the live chart, milestones and paginated end date, and persists on Save', async t => {
+  let saved = { ...defaults, horizonYears: 10 };
+  const writes = [];
+  fetchForecast(t, {
+    settings: () => saved,
+    put: body => { writes.push(body); saved = body; return json(body); },
+  });
+  const view = mountForecast();
+  await ready();
+  const field = screen.getByRole('textbox', { name: horizonLabel });
+  const save = screen.getByRole('button', { name: 'Save' });
+  const status = screen.getByTestId('forecast-save-state');
+  const monthly = within(screen.getByRole('region', { name: 'Monthly projection', exact: true }));
+  const next = monthly.getByRole('button', { name: 'Next', exact: true });
+  fireEvent.change(monthly.getByRole('combobox', { name: 'Rows per page' }), { target: { value: '250' } });
+  assert.equal(field.value, '10');
+  assert.equal(field.getAttribute('inputmode'), 'numeric');
+  assert.equal(text(document.getElementById(field.getAttribute('aria-describedby'))), 'Until 15.12.2036');
+  assert.equal(visiblePeriod(), '15.12.2026 – 15.12.2036');
+  assert.deepEqual(tileHeadings(), ['2031', '2036']);
+  assert.equal(lastRowDate(), '15.12.2036');
+  assert.equal(save.disabled, true);
+
+  edit(horizonLabel, ' 10 ');
+  assert.equal(save.disabled, true);
+  edit(horizonLabel, '60');
+  assert.equal(visiblePeriod(), '15.12.2026 – 15.12.2086');
+  assert.deepEqual(tileHeadings().slice(-5), ['2070', '2075', '2080', '2085', '2086']);
+  assert.ok(monthly.getByText('Page 1 of 3'));
+  fireEvent.click(next);
+  fireEvent.click(next);
+  assert.ok(monthly.getByText('Page 3 of 3'));
+  assert.equal(next.disabled, true);
+  assert.equal(lastRowDate(), '15.12.2086');
+
+  edit(horizonLabel, '05');
+  assert.equal(visiblePeriod(), '15.12.2026 – 15.12.2031');
+  assert.deepEqual(tileHeadings(), ['2031']);
+  assert.ok(monthly.getByText('Page 1 of 1'));
+  assert.equal(next.disabled, true);
+  assert.equal(lastRowDate(), '15.12.2031');
+
+  edit(horizonLabel, '60');
+  assert.ok(monthly.getByText('Page 1 of 3'));
+  assert.equal(monthly.getByRole('button', { name: 'Previous', exact: true }).disabled, true);
+  assert.equal(next.disabled, false);
+
+  edit(horizonLabel, '05');
+  assert.equal(status.dataset.state, 'unsaved');
+  assert.equal(text(status), 'Unsaved changes');
+  assert.equal(save.disabled, false);
+  assert.deepEqual(writes, []);
+
+  fireEvent.click(save);
+  await screen.findByText('Saved.');
+  assert.deepEqual(writes, [{ ...defaults, horizonYears: 5 }]);
+  assert.equal(save.disabled, true);
+  view.unmount();
+  mountForecast();
+  await ready();
+  assert.equal(screen.getByRole('textbox', { name: horizonLabel }).value, '5');
+  assert.equal(visiblePeriod(), '15.12.2026 – 15.12.2031');
+  assert.equal(screen.getByRole('button', { name: 'Save' }).disabled, true);
+});
+
+test('invalid forecast length links its error, blocks Save, and replaces the chart, tiles and table', async t => {
+  fetchForecast(t);
+  mountForecast();
+  await ready();
+  const field = screen.getByRole('textbox', { name: horizonLabel });
+  const save = screen.getByRole('button', { name: 'Save' });
+  for (const invalid of ['', '4', '61', '5.5']) {
+    edit(horizonLabel, invalid);
+    assert.equal(field.getAttribute('aria-invalid'), 'true');
+    const error = document.getElementById(field.getAttribute('aria-describedby'));
+    assert.equal(error.getAttribute('role'), 'alert');
+    assert.equal(text(error), 'Enter a whole number of years from 5 to 60.');
+    assert.equal(text(screen.getByTestId('forecast-horizon-message')), 'Enter a valid forecast length (5 to 60 years) to see the projection.');
+    assert.equal(text(screen.getByTestId('forecast-save-state')), 'Fix the highlighted fields to save.');
+    assert.equal(screen.queryAllByTestId('forecast-chart').length, 0);
+    assert.equal(screen.queryAllByRole('list', { name: 'Projection by year' }).length, 0);
+    assert.equal(screen.queryAllByRole('table').length, 0);
+    assert.equal(save.disabled, true);
+    fireEvent.click(save);
+  }
+  edit(horizonLabel, '44');
+  assert.equal(field.getAttribute('aria-invalid'), 'false');
+  assert.equal(text(document.getElementById(field.getAttribute('aria-describedby'))), 'Until 15.12.2070');
+  assert.equal(screen.queryAllByRole('alert').length, 0);
+  assert.equal(save.disabled, true);
+  assert.ok(screen.getByRole('table'));
 });
 
 test('the legend updates the ticker groups, row totals and all four tile figures and restores them on reselect', async t => {
@@ -237,7 +340,7 @@ test('the legend updates the ticker groups, row totals and all four tile figures
       { ...item, invested: '60.00', dividendsReceived: '11.23' },
       { ...unheld, units: '1', invested: '7.89', dividendsReceived: '0.00' },
     ] },
-    settings: { ...defaults, rates: { ...defaults.rates, REALISTIC: '0.00' }, savings: [{ instrumentId: 1, amount: '30.00' }] },
+    settings: { ...defaults, rates: { ...defaults.rates, REALISTIC: '0.00' }, savings: [{ instrumentId: 1, amount: '30.00' }], horizonYears: 5 },
   });
   mountForecast();
   await ready();
@@ -277,7 +380,10 @@ test('the legend updates the ticker groups, row totals and all four tile figures
 });
 
 test('column controls apply across ticker groups, keep one data column and reset the original table', async t => {
-  fetchForecast(t, { data: { ...basis, items: [item, { ...unheld, units: '1' }] } });
+  fetchForecast(t, {
+    data: { ...basis, items: [item, { ...unheld, units: '1' }] },
+    settings: { ...defaults, horizonYears: 60 },
+  });
   mountForecast();
   await ready();
   const control = screen.getByTestId('forecast-columns');

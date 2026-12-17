@@ -41,7 +41,19 @@ type Instrument struct {
 }
 
 func (s *Store) Portfolios(ctx context.Context, user string) ([]Portfolio, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT p.id,p.name,p.created_at,COUNT(i.instrument_id) FROM portfolios p LEFT JOIN portfolio_items i ON i.portfolio_id=p.id WHERE p.user_id=? GROUP BY p.id ORDER BY p.position,p.id`, user)
+	return listPortfolios(ctx, s.db, user)
+}
+
+// portfolioQuerier is what the list query needs: the pool for a plain read, or
+// the connection of a write transaction for a snapshot taken inside it.
+type portfolioQuerier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// listPortfolios lists the user's portfolios in their own order. It is shared by
+// the list endpoint and by the reorder, which returns it from its transaction.
+func listPortfolios(ctx context.Context, q portfolioQuerier, user string) ([]Portfolio, error) {
+	rows, err := q.QueryContext(ctx, `SELECT p.id,p.name,p.created_at,COUNT(i.instrument_id) FROM portfolios p LEFT JOIN portfolio_items i ON i.portfolio_id=p.id WHERE p.user_id=? GROUP BY p.id ORDER BY p.position,p.id`, user)
 	if err != nil {
 		return nil, err
 	}
@@ -151,11 +163,14 @@ func (s *Store) DeletePortfolio(ctx context.Context, user string, id int64) erro
 	})
 }
 
-// ReorderPortfolios rewrites the positions to follow ids, atomically. ids must
-// name exactly the user's current portfolios (each once), else ErrPortfoliosStale
-// and nothing changes.
-func (s *Store) ReorderPortfolios(ctx context.Context, user string, ids []int64) error {
-	return s.write(ctx, func(conn *sql.Conn) error {
+// ReorderPortfolios rewrites the positions to follow ids, atomically, and returns
+// the user's portfolios in the new order read in the same transaction, so the
+// answer is exactly the state that was validated and saved. ids must name exactly
+// the user's current portfolios (each once), else ErrPortfoliosStale and nothing
+// changes.
+func (s *Store) ReorderPortfolios(ctx context.Context, user string, ids []int64) ([]Portfolio, error) {
+	var out []Portfolio
+	err := s.write(ctx, func(conn *sql.Conn) error {
 		current, err := portfolioIDs(ctx, conn, user)
 		if err != nil {
 			return err
@@ -178,8 +193,13 @@ func (s *Store) ReorderPortfolios(ctx context.Context, user string, ids []int64)
 				return err
 			}
 		}
-		return nil
+		out, err = listPortfolios(ctx, conn, user)
+		return err
 	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // portfolioIDs returns the user's portfolio ids in position order.

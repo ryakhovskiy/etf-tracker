@@ -118,11 +118,12 @@ func (h *Handler) registerPortfolioRoutes(mux *http.ServeMux) {
 			apiError(w, 400, "INVALID_BODY", "portfolioIds is required.")
 			return
 		}
-		if err := h.store.ReorderPortfolios(r.Context(), user, body.IDs); err != nil {
+		portfolios, err := h.store.ReorderPortfolios(r.Context(), user, body.IDs)
+		if err != nil {
 			storeError(w, err)
 			return
 		}
-		list(w, r, user)
+		httpapi.JSON(w, 200, map[string]any{"portfolios": portfolios, "limit": h.store.Limits().Portfolios})
 	}))
 	save := func(w http.ResponseWriter, r *http.Request, user string) {
 		var id int64

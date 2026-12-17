@@ -9,6 +9,7 @@ import {PageSize,useTableColumns} from "./table-controls";
 import { TransactionGroups, groupLines } from "./transaction-groups";
 import { PerformanceOverview } from "./performance-overview";
 import { useInstrumentSelection } from "./use-instrument-selection";
+import { useDailyValues } from "./use-daily-values";
 import { dateLabel } from "../lib/performance";
 export { HoldingsChart, instrumentColor } from "./holdings-chart";
 
@@ -30,6 +31,7 @@ export function Dashboard({id}:{id:string}){
  const transactionVersion=useRef(0);
  const [performance,setPerformance]=useState<Performance|null>(null);const [items,setItems]=useState<number|null>(null);const [transactions,setTransactions]=useState<TransactionPage|null>(null);
  const selection=useInstrumentSelection(id,performance);
+ const dailyValues=useDailyValues(id,performance);
  const {filterIds,selected,allShown}=selection;
  const noneSelected=filterIds==="";
  // The page belongs to the selection it was chosen under. Every selection change, including a revert, starts at page 1 for good:
@@ -114,7 +116,7 @@ export function Dashboard({id}:{id:string}){
         : !items ? <p>No items yet. <Link href={`/portfolios/${id}/items`}>Manage items</Link></p>
         : !performance.dates.length ? <p>Commit a transaction to get started. <Link href={`/portfolios/${id}/transactions`}>Go to transactions</Link></p>
         : <>
-          <PerformanceOverview id={id} performance={performance} selection={selection} reload={async () => changed()} />
+          <PerformanceOverview id={id} performance={performance} selection={selection} reload={async () => changed()} daily={dailyValues.daily} dailyIncomplete={dailyValues.incomplete} />
           <h2>Transactions</h2>
           <div className="table-toolbar">
             <PageSize value={pageSize} disabled={loading || busy} onChange={value => { setPageSize(value); setPage(1); }} />

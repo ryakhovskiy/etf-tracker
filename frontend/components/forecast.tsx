@@ -6,7 +6,7 @@ import { api, APIError } from "../lib/api";
 import { chartTickLabel, type ChartRange } from "../lib/chart-range";
 import { instrumentColor, instrumentSlot } from "../lib/colors";
 import {
-  defaultHorizonYears, defaultRates, forecastChartData, formatForecastUnits, horizonEnd, horizonMax, horizonMin, parseHorizon, parseRate, parseSaving, project, scenarioLabels, scenarios, settingsBody, settingsHorizon, visibleProjection,
+  defaultRates, forecastChartData, formatForecastUnits, horizonEnd, horizonMax, horizonMin, parseHorizon, parseRate, parseSaving, project, scenarioLabels, scenarios, settingsBody, settingsHorizon, visibleProjection,
   type ForecastBasis, type ForecastSettings, type Projection, type Scenario,
 } from "../lib/forecast";
 import { axisEuro, dateLabel } from "../lib/performance";
@@ -113,6 +113,8 @@ const ForecastTable = memo(function ForecastTable({ projection, columns }: { pro
   const [page, setPage] = useState(1);
   const pages = Math.max(1, Math.ceil(projection.rows.length / pageSize));
   const current = Math.min(page, pages);
+  // A shorter forecast can drop the current page; keep the clamp, so growing again does not jump back to the old page.
+  if (page !== current) setPage(current);
   const rows = projection.rows.slice((current - 1) * pageSize, current * pageSize);
   const { groupColumns, showTotal } = columns;
   const grouped = groupColumns.length > 0;
@@ -207,10 +209,11 @@ export function Forecast({ id }: { id: string }) {
   const horizonError = horizonParsed?.error ?? null;
   const horizonYears = horizonParsed?.value ?? null;
   const invalid = Object.values(savingErrors).some(Boolean) || Object.values(rateErrors).some(Boolean) || !!horizonError;
-  const body = useMemo(() => drafts ? settingsBody(drafts.scenario, drafts.rates, effectiveSavings, instrumentIds, horizonYears ?? defaultHorizonYears) : null, [drafts, effectiveSavings, instrumentIds, horizonYears]);
+  // No body for an invalid length: nothing is built or sent until the field is valid.
+  const body = useMemo(() => drafts && horizonYears !== null ? settingsBody(drafts.scenario, drafts.rates, effectiveSavings, instrumentIds, horizonYears) : null, [drafts, effectiveSavings, instrumentIds, horizonYears]);
   const savedBody = useMemo(() => saved ? settingsBody(saved.scenario, saved.rates, Object.fromEntries(saved.savings.map(s => [s.instrumentId, s.amount])), instrumentIds, settingsHorizon(saved)) : null, [saved, instrumentIds]);
   // An invalid length is never sent, so it counts as a change by itself (the saved value is always valid).
-  const dirty = !!body && !!savedBody && (!!horizonError || JSON.stringify(body) !== JSON.stringify(savedBody));
+  const dirty = !!drafts && !!savedBody && (!body || JSON.stringify(body) !== JSON.stringify(savedBody));
 
   const rate = drafts ? parseRate(drafts.rates[drafts.scenario]).value : null;
   const savingsKey = useMemo(() => JSON.stringify(body?.savings ?? []), [body]);
@@ -274,10 +277,10 @@ export function Forecast({ id }: { id: string }) {
             <div className="forecast-horizon-row">
               <label htmlFor="forecast-horizon-input" className="sr-only">Forecast length in years, from {horizonMin} to {horizonMax}</label>
               <input id="forecast-horizon-input" inputMode="numeric" autoComplete="off" data-testid="forecast-horizon" value={drafts.horizon} aria-invalid={!!horizonError}
-                aria-describedby={horizonError ? "forecast-horizon-error" : "forecast-horizon-note"} onChange={event => edit(d => ({ ...d, horizon: event.target.value }))} /> <span aria-hidden="true">years</span>
+                aria-describedby={horizonYears === null ? "forecast-horizon-error" : "forecast-horizon-note"} onChange={event => edit(d => ({ ...d, horizon: event.target.value }))} /> <span aria-hidden="true">years</span>
             </div>
-            {horizonError ? <small className="field-error" id="forecast-horizon-error" role="alert">{horizonError}</small>
-              : <small className="muted" id="forecast-horizon-note">Until {dateLabel(horizonEnd(basis.asOf, horizonYears ?? defaultHorizonYears))}</small>}
+            {horizonYears === null ? <small className="field-error" id="forecast-horizon-error" role="alert">{horizonError}</small>
+              : <small className="muted" id="forecast-horizon-note">Until {dateLabel(horizonEnd(basis.asOf, horizonYears))}</small>}
           </fieldset>
           </div>
           <fieldset className="forecast-savings" data-testid="forecast-savings">

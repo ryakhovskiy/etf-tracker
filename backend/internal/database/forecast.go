@@ -256,11 +256,25 @@ type horizonInput int
 
 func (h *horizonInput) UnmarshalJSON(b []byte) error {
 	n, err := strconv.ParseInt(string(b), 10, strconv.IntSize)
-	if err != nil && !errors.Is(err, strconv.ErrRange) {
+	// ParseInt reports a range error as soon as the digits overflow, before it
+	// sees a trailing fraction or exponent, so an overflow is accepted only for a
+	// token that is all digits (after an optional minus).
+	if err != nil && (!errors.Is(err, strconv.ErrRange) || !isInteger(b)) {
 		return fmt.Errorf("horizonYears must be a whole number")
 	}
 	*h = horizonInput(n)
 	return nil
+}
+
+// isInteger reports whether the JSON number token is an optional minus and digits.
+func isInteger(b []byte) bool {
+	b = bytes.TrimPrefix(b, []byte("-"))
+	for _, c := range b {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return len(b) > 0
 }
 
 // UnmarshalJSON decodes a settings body strictly (unknown keys are errors, as

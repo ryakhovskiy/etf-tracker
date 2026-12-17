@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Decimal from 'decimal.js';
-import { addMonths, formatForecastUnits, monthCount, project, visibleProjection } from './forecast.ts';
+import {
+  addMonths, defaultRates, formatForecastUnits, horizonEnd, monthCount, parseHorizon,
+  project, settingsBody, settingsHorizon, visibleProjection,
+} from './forecast.ts';
 import { euro } from './transactions.ts';
 
 const instrument = (instrumentId, overrides = {}) => ({
@@ -103,13 +106,26 @@ test('savings activate unheld priced items; unpriced and inactive items never en
   ]);
 });
 
-test('calendar rows derive from the original day and stop at December 2070', () => {
-  // (2070 − 2026) × 12 = 528 full months from December to December.
-  assert.equal(monthCount('2026-12-15'), 528);
-  const { rows } = project(inputs);
-  assert.equal(rows.length, 529);
-  assert.equal(rows.at(-1).date, '2070-12-15');
-  assert.ok(addMonths('2026-12-15', 529) > '2070-12-31');
+test('calendar rows derive from the original day and run for exactly 12 months per forecast year', () => {
+  for (const [start, horizonYears, months, end] of [
+    ['2026-12-15', 5, 60, '2031-12-15'],
+    ['2026-12-15', 44, 528, '2070-12-15'],
+    ['2026-12-15', 60, 720, '2086-12-15'],
+    ['2024-02-29', 5, 60, '2029-02-28'],
+    ['2024-02-29', 60, 720, '2084-02-29'],
+    ['2027-04-30', 5, 60, '2032-04-30'],
+    ['2027-01-31', 5, 60, '2032-01-31'],
+  ]) {
+    const { rows } = project({ ...inputs, start, horizonYears });
+    assert.equal(horizonEnd(start, horizonYears), end);
+    assert.equal(monthCount(start, end), months);
+    assert.equal(rows.length, months + 1);
+    assert.deepEqual([rows[0].k, rows[0].date, rows.at(-1).k, rows.at(-1).date], [0, start, months, end]);
+  }
+  // The legacy fixed end admitted the same monthly rows for a December 2026 basis.
+  const legacyDecember = project({ ...inputs, end: '2070-12-31' });
+  assert.deepEqual(project(inputs).rows, legacyDecember.rows);
+  assert.deepEqual(project(inputs).tiles, legacyDecember.tiles);
   assert.deepEqual([0, 1, 2, 3].map(k => addMonths('2026-01-31', k)), [
     '2026-01-31', '2026-02-28', '2026-03-31', '2026-04-30',
   ]);
@@ -117,7 +133,7 @@ test('calendar rows derive from the original day and stop at December 2070', () 
   assert.deepEqual([1, 12, 13, 48].map(k => addMonths('2024-02-29', k)), [
     '2024-03-29', '2025-02-28', '2025-03-29', '2028-02-29',
   ]);
-  assert.equal(project({ ...inputs, start: '2070-01-31' }).rows.at(-1).date, '2070-12-31');
+  assert.equal(project({ ...inputs, start: '2070-01-31', horizonYears: 5 }).rows.at(-1).date, '2075-01-31');
 });
 
 test('tiles show the December row of each future milestone', () => {
@@ -134,10 +150,47 @@ test('tiles show the December row of each future milestone', () => {
     [2065, '2065-12-15', '14107.89', '14280', '28266.73', '42546.73'],
     [2070, '2070-12-15', '15907.89', '16080', '35849.23', '51929.23'],
   ]);
-  assert.deepEqual(project({ ...inputs, start: '2046-01-31' }).tiles.map(tile => tile.year), [
-    2051, 2056, 2061, 2065, 2070,
-  ]);
-  assert.deepEqual(project({ ...inputs, start: '2070-01-31' }).tiles, []);
+});
+
+test('tiles retain milestones within the horizon and include its end year exactly once', () => {
+  for (const [start, horizonYears, expectedYears, finalDate] of [
+    [inputs.start, 5, [2031], '2031-12-15'],
+    [inputs.start, 10, [2031, 2036], '2036-12-15'],
+    [inputs.start, 44, [2031, 2041, 2046, 2051, 2056, 2061, 2065, 2070], '2070-12-15'],
+    [inputs.start, 45, [2031, 2041, 2046, 2051, 2056, 2061, 2065, 2070, 2071], '2071-12-15'],
+    [inputs.start, 60, [2031, 2041, 2046, 2051, 2056, 2061, 2065, 2070, 2075, 2080, 2085, 2086], '2086-12-15'],
+    ['2046-01-31', 44, [2051, 2056, 2061, 2065, 2070, 2075, 2080, 2085, 2090], '2090-01-31'],
+    ['2070-01-31', 5, [2075], '2075-01-31'],
+    ['2075-07-31', 10, [2080, 2085], '2085-07-31'],
+  ]) {
+    const { tiles } = project({ ...inputs, start, horizonYears, rate: '0' });
+    assert.deepEqual(tiles.map(tile => tile.year), expectedYears);
+    assert.deepEqual(tiles.map(tile => tile.date), [
+      ...expectedYears.slice(0, -1).map(year => `${year}-12-${start.slice(-2)}`), finalDate,
+    ]);
+  }
+});
+
+test('forecast length accepts trimmed one- or two-digit whole years from 5 through 60', () => {
+  for (const [text, value] of [['5', 5], ['60', 60], [' 12 ', 12], ['05', 5]]) {
+    assert.deepEqual(parseHorizon(text), { value, error: null }, text);
+  }
+  for (const text of ['', ' ', '4', '61', '0', '5.5', '5,5', '-5', '+5', '1e1', 'abc', '٥', '005', '1,000', '1 2']) {
+    assert.deepEqual(parseHorizon(text), {
+      value: null, error: 'Enter a whole number of years from 5 to 60.',
+    }, text);
+  }
+});
+
+test('settings serialize an integer forecast length and legacy responses default to 44 years', () => {
+  const legacy = { scenario: 'REALISTIC', rates: defaultRates, savings: [] };
+  assert.equal(settingsHorizon(legacy), 44);
+  for (const horizonYears of [null, '5', 4, 5.5, 61]) assert.equal(settingsHorizon({ horizonYears }), 44);
+  for (const horizonYears of [5, 60]) assert.equal(settingsHorizon({ horizonYears }), horizonYears);
+  assert.deepEqual(settingsBody('REALISTIC', defaultRates, {}, []), { ...legacy, horizonYears: 44 });
+  assert.deepEqual(settingsBody('REALISTIC', defaultRates, { 1: '12,34', 2: '50' }, [1], 60), {
+    ...legacy, savings: [{ instrumentId: 1, amount: '12.34' }], horizonYears: 60,
+  });
 });
 
 test('after 528 months the projection retains fractional units and decimal precision', () => {

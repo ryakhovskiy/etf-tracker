@@ -56,7 +56,7 @@ func TestLegacyDatabaseMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version, err := provider.GetDBVersion(ctx); err != nil || version != 20 {
+	if version, err := provider.GetDBVersion(ctx); err != nil || version != 21 {
 		t.Fatalf("version=%d err=%v", version, err)
 	}
 	if applied, err := provider.Up(ctx); err != nil || len(applied) != 0 {
@@ -113,6 +113,74 @@ func TestMigrationDownAndUp(t *testing.T) {
 	if _, err := store.UpsertGoogleUser(ctx, "fresh-user", "fresh@example.com", "", ""); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestForecastHorizonMigrationPreservesLegacySettings(t *testing.T) {
+	s := featureStore(t)
+	ctx := t.Context()
+	p, err := s.SavePortfolio(ctx, "alice", 0, "Legacy forecast")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddItems(ctx, "alice", p.ID, []int64{1}); err != nil {
+		t.Fatal(err)
+	}
+	provider, err := s.migrationProvider()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.DownTo(ctx, 20); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO forecast_settings
+		(portfolio_id,scenario,rate_optimistic_e2,rate_realistic_e2,rate_normal_e2,rate_pessimistic_e2)
+		VALUES (?,'NORMAL',700,525,175,-300)`, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO forecast_savings (portfolio_id,instrument_id,amount_e2)
+		VALUES (?,1,12345)`, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	checkVersion := func(want int64) {
+		t.Helper()
+		if got, err := provider.GetDBVersion(ctx); err != nil || got != want {
+			t.Fatalf("migration version %d, want %d: %v", got, want, err)
+		}
+	}
+	migrateAndCheckDefaults := func() {
+		t.Helper()
+		if _, err := provider.Up(ctx); err != nil {
+			t.Fatal(err)
+		}
+		checkVersion(21)
+		got, err := s.ForecastSettings(ctx, "alice", p.ID)
+		horizon := 44
+		want := ForecastSettings{
+			Scenario: "NORMAL", Rates: ForecastRates{Optimistic: "7.00", Realistic: "5.25", Normal: "1.75", Pessimistic: "-3.00"},
+			Savings: []ForecastSaving{{InstrumentID: 1, Amount: "123.45"}}, HorizonYears: &horizon,
+		}
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("legacy settings after migration: %+v, want %+v: %v", got, want, err)
+		}
+	}
+	migrateAndCheckDefaults()
+	for _, invalid := range []int{4, 61} {
+		if _, err := s.db.ExecContext(ctx, "UPDATE forecast_settings SET horizon_years=? WHERE portfolio_id=?", invalid, p.ID); err == nil {
+			t.Fatalf("database accepted out-of-range horizon %d", invalid)
+		}
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE forecast_settings SET horizon_years=60 WHERE portfolio_id=?", p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.DownTo(ctx, 20); err != nil {
+		t.Fatal(err)
+	}
+	checkVersion(20)
+	var columns int
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM pragma_table_info('forecast_settings') WHERE name='horizon_years'").Scan(&columns); err != nil || columns != 0 {
+		t.Fatalf("rollback left %d horizon columns: %v", columns, err)
+	}
+	migrateAndCheckDefaults()
 }
 
 func TestSessionExpiryAndSubjectBinding(t *testing.T) {

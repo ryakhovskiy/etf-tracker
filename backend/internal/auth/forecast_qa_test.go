@@ -175,8 +175,12 @@ func TestForecastQASettingsValidationAndAtomicReplacement(t *testing.T) {
 	})
 
 	const changedSettingsJSON = `{"scenario":"NORMAL","rates":{"OPTIMISTIC":"7","REALISTIC":"10","NORMAL":"2","PESSIMISTIC":"-3"},"savings":[{"instrumentId":2,"amount":"70"}],%s}`
-	t.Run("wrong JSON types for horizon are invalid bodies and preserve settings", func(t *testing.T) {
-		for _, bad := range []string{`"10"`, "10.5", "10.0", "1e1", "{}", "[]", "true"} {
+	t.Run("non-integer horizons are invalid bodies and preserve settings", func(t *testing.T) {
+		for _, bad := range []string{
+			`"10"`, "10.5", "10.0", "1e1", "{}", "[]", "true",
+			"99999999999999999999999.1", "99999999999999999999999e-2",
+			"-99999999999999999999999.5", "99999999999999999999999E2",
+		} {
 			body := fmt.Sprintf(changedSettingsJSON, `"horizonYears":`+bad)
 			out := forecastQAJSON[forecastQAError](t, request("PUT", body), http.StatusBadRequest)
 			if out.Error.Code != "INVALID_BODY" {
@@ -187,7 +191,7 @@ func TestForecastQASettingsValidationAndAtomicReplacement(t *testing.T) {
 	})
 
 	t.Run("integer horizon overflow is a field error and preserves settings", func(t *testing.T) {
-		for _, raw := range []string{"9223372036854775808", "-9223372036854775809"} {
+		for _, raw := range []string{"9223372036854775808", "-9223372036854775809", "99999999999999999999999", "-99999999999999999999999"} {
 			t.Run(raw, func(t *testing.T) {
 				body := fmt.Sprintf(changedSettingsJSON, `"horizonYears":`+raw)
 				out := forecastQAJSON[forecastQAError](t, request("PUT", body), http.StatusBadRequest)

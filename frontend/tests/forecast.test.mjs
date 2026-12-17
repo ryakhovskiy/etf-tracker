@@ -115,6 +115,26 @@ test('default Realistic scenario and rates are visible and scenario changes upda
   assert.doesNotMatch(text(screen.getByRole('table')), /dividends/i);
 });
 
+test('the Forecast table formats Units for existing holdings and projected purchases', async t => {
+  fetchForecast(t, {
+    data: { ...basis, items: [item, { ...unheld, units: '999.950000' }] },
+    settings: { ...defaults, savings: [{ instrumentId: 1, amount: '30.00' }] },
+  });
+  mountForecast();
+  await ready();
+
+  const [, columnHeaders, today, month1] = table().getAllByRole('row');
+  const unitColumns = within(columnHeaders).getAllByRole('columnheader')
+    .map((header, index) => header.textContent === 'Units' ? index : -1)
+    .filter(index => index !== -1);
+  const displayedUnits = row => {
+    const cells = within(row).getAllByRole('cell');
+    return unitColumns.map(index => cells[index].textContent);
+  };
+  assert.deepEqual(displayedUnits(today), ['2,0', '1.000']);
+  assert.deepEqual(displayedUnits(month1), ['2,2', '1.000']);
+});
+
 test('validates drafts and saves the selected scenario and normalized amounts as a full replacement', async t => {
   const writes = [];
   fetchForecast(t, {

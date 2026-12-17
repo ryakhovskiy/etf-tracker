@@ -7,11 +7,11 @@ import { api, APIError } from "../lib/api";
 import { chartTickLabel, type ChartRange } from "../lib/chart-range";
 import { instrumentColor } from "../lib/colors";
 import {
-  defaultRates, forecastChartData, forecastEnd, parseRate, parseSaving, project, scenarioLabels, scenarios, settingsBody,
+  defaultRates, forecastChartData, forecastEnd, formatForecastUnits, parseRate, parseSaving, project, scenarioLabels, scenarios, settingsBody,
   type ForecastBasis, type ForecastSettings, type Projection, type Scenario,
 } from "../lib/forecast";
 import { axisEuro, dateLabel } from "../lib/performance";
-import { euro, units } from "../lib/transactions";
+import { euro } from "../lib/transactions";
 import { ChartShell } from "./chart-shell";
 import { usePortfolioUpdates } from "./portfolio-updates";
 import { PageSize } from "./table-controls";
@@ -102,7 +102,7 @@ const ForecastTable = memo(function ForecastTable({ projection }: { projection: 
           <th scope="row" className="sticky-date">{dateLabel(row.date)}</th>
           {projection.items.flatMap(item => [
             <td key={`${item.instrumentId}p`}>{euro(row.prices[item.instrumentId])}</td>,
-            <td key={`${item.instrumentId}u`}>{units(row.units[item.instrumentId])}</td>,
+            <td key={`${item.instrumentId}u`}>{formatForecastUnits(row.units[item.instrumentId])}</td>,
             <td key={`${item.instrumentId}v`}>{euro(row.values[item.instrumentId])}</td>,
           ])}
           <td><strong>{euro(row.total)}</strong></td>

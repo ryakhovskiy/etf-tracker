@@ -177,3 +177,12 @@ export function settingsBody(scenario: Scenario, rates: Record<Scenario, string>
   for (const s of scenarios) normalized[s] = parseRate(rates[s]).value ?? rates[s];
   return { scenario, rates: normalized, savings: out };
 }
+
+/** Display only: units below 1000 show exactly 1 decimal (`2,0`), from 1000 on none (`1.000`), de-DE grouping. Rounds half-up from the exact value; the projection itself is never rounded. */
+export function formatForecastUnits(value: string): string {
+  const exact = new Decimal(value);
+  const oneDecimal = exact.toDecimalPlaces(1, Decimal.ROUND_HALF_UP);
+  const fixed = oneDecimal.lt(1000) ? oneDecimal.toFixed(1) : exact.toDecimalPlaces(0, Decimal.ROUND_HALF_UP).toFixed(0);
+  const [whole, fraction] = fixed.split(".");
+  return whole.replace(/\B(?=(\d{3})+(?!\d))/g, ".") + (fraction ? `,${fraction}` : "");
+}

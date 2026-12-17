@@ -164,6 +164,10 @@ func (h *Handler) convertCloses(ctx context.Context, stored []database.HistoryPo
 			}
 			if !keepPartial {
 				rates[currency] = nil
+			} else if rates[currency] == nil {
+				// RatesOnPartial returns a map for provider trouble and nil for a
+				// store failure, which is a real error, not a missing rate.
+				return nil, false, err
 			}
 		}
 	}

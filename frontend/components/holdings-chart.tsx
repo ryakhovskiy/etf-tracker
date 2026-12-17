@@ -26,10 +26,23 @@ export function HoldingsTooltip({ performance, date, current, total, mode = "spl
   <p><strong>Total: {euro(total)}</strong></p></>}
  </div>;
 }
+type PlotPoint = ReturnType<typeof chartData>[number];
+const NO_DAILY = {};
+const pointsCache = new WeakMap<Performance, WeakMap<object, Partial<Record<ChartMode, PlotPoint[]>>>>();
+/** The points that do not depend on the visible range, built once per performance, daily response and mode. */
+function basePoints(performance: Performance, mode: ChartMode, daily: DailyValues | null) {
+ let byDaily = pointsCache.get(performance);
+ if (!byDaily) pointsCache.set(performance, byDaily = new WeakMap());
+ const key = daily ?? NO_DAILY;
+ let byMode = byDaily.get(key);
+ if (!byMode) byDaily.set(key, byMode = {});
+ return byMode[mode] ??= chartData(performance, { all: mode === "all", daily });
+}
 // Keep the last known value visible through today without labelling it as a new
 // purchase or quote. Tooltips on this continuation retain the actual source date.
+// Panning and zooming only move `end`, so the cached base points are reused and the boundary is appended here.
 export function holdingsPlotData(performance: Performance, end: number, mode: ChartMode = "split", daily: DailyValues | null = null) {
- const points = chartData(performance, { all: mode === "all", daily });
+ const points = [...basePoints(performance, mode, daily)];
  const last = points.at(-1);
  if (last && end > Number(last.date)) points.push({ ...last, date: end, sourceDate: last.date, isBoundary: true });
  return points;

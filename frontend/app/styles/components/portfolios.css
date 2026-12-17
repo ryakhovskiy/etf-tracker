@@ -27,6 +27,8 @@
 }
 /* The whole tile is the click target; the action buttons sit above it. */
 .portfolio-card-link::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+/* Long-press starts a drag (see components/sortable.tsx); a normal swipe still scrolls the page. */
+a.portfolio-card-link { cursor: grab; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-user-drag: none; }
 .portfolio-card-link:focus-visible { outline: none; }
 .portfolio-card-link:focus-visible::after { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .portfolio-card-link strong { font-family: var(--font-heading); font-size: 18px; font-weight: 650; letter-spacing: -0.01em; }
@@ -153,6 +155,8 @@
 .favorite-change { font-family: var(--font-figure); font-size: 13px; font-weight: 550; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 /* The cell keeps its place as a dashed placeholder while the tile is lifted. */
 .favorite-tile.is-placeholder { opacity: 0.45; border-style: dashed; border-color: var(--accent); box-shadow: none; background: var(--accent-soft); }
+.portfolio-card.is-placeholder { opacity: 0.45; border-style: dashed; border-color: var(--accent); box-shadow: none; background: var(--accent-soft); }
+.portfolio-card.is-lifted { cursor: grabbing; box-shadow: var(--shadow-raised); border-color: var(--accent); background: var(--surface-raised); }
 .favorite-tile.is-lifted { cursor: grabbing; box-shadow: var(--shadow-raised); border-color: var(--accent); background: var(--surface-raised); }
 
 @media (max-width: 640px) {

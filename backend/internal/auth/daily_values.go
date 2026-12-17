@@ -55,7 +55,7 @@ func (h *Handler) dailyValuesOf(ctx context.Context, user string, p database.Hel
 	}
 	// A title Yahoo has no data for is incomplete data too, so it warns like trouble.
 	res.yahooErr = yahooErr
-	points, rateMissing, err := h.tickerChartPoints(ctx, stored)
+	points, rateMissing, err := h.convertCloses(ctx, stored, true)
 	if err != nil {
 		res.err = err
 		return res

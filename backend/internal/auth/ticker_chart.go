@@ -137,6 +137,14 @@ func chartCovered(points []database.HistoryPoint, from, target string) bool {
 // (minor units via the major currency ÷ 100). A point without a usable rate is
 // left out and the result says so.
 func (h *Handler) tickerChartPoints(ctx context.Context, stored []database.HistoryPoint) (points []tickerPoint, rateMissing bool, err error) {
+	return h.convertCloses(ctx, stored, false)
+}
+
+// convertCloses is tickerChartPoints. With keepPartial, rates already stored are
+// still used when the provider fails for the other days of a currency, so only
+// the days without a rate are left out; without it a provider failure drops every
+// day of that currency (the ticker chart's behaviour).
+func (h *Handler) convertCloses(ctx context.Context, stored []database.HistoryPoint, keepPartial bool) (points []tickerPoint, rateMissing bool, err error) {
 	points = make([]tickerPoint, 0, len(stored)+1)
 	days := map[string][]string{}
 	for _, p := range stored {
@@ -146,11 +154,17 @@ func (h *Handler) tickerChartPoints(ctx context.Context, stored []database.Histo
 	}
 	rates := map[string]map[string]*marketdata.FXRate{}
 	for currency, dates := range days {
-		if rates[currency], err = h.fx.RatesOn(ctx, currency, dates); err != nil {
+		lookup := h.fx.RatesOn
+		if keepPartial {
+			lookup = h.fx.RatesOnPartial
+		}
+		if rates[currency], err = lookup(ctx, currency, dates); err != nil {
 			if !errors.Is(err, marketdata.ErrFXUnsupported) && !errors.Is(err, marketdata.ErrFXUnavailable) && ctx.Err() == nil {
 				h.logger.Warn("FX rates for ticker chart unavailable", "currency", currency, "error", err.Error())
 			}
-			rates[currency] = nil
+			if !keepPartial {
+				rates[currency] = nil
+			}
 		}
 	}
 	for _, p := range stored {

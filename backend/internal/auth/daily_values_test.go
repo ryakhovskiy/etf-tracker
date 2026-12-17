@@ -142,21 +142,40 @@ func TestDailyValuesYahooFailureRetainsStoredHistory(t *testing.T) {
 	}
 }
 
-func TestDailyValuesWeekendOnlyRangeUsesStoredClosesWithoutYahoo(t *testing.T) {
-	e := chartSetup(t)
-	monday := time.Date(2026, 11, 23, 10, 0, 0, 0, marketdata.Berlin())
-	e.h.clock = func() time.Time { return monday }
-	e.h.fx.Now = e.h.clock
-	chartBuy(t, e.h, "google-user-1", e.pid, 18, "2026-11-21", "2", "10.00", "20.00")
-	checkDailyValues(t, readDailyValues(t, e, e.pid), "", dailyItemFixture{18, "2026-11-21", []dailyPoint{}})
-	e.seedHistory(t, 18, "EUR", []marketdata.YahooPoint{
-		{Day: "2026-11-21", Close: "99.0000"},
-		{Day: "2026-11-22", Close: "10.0050"},
-		{Day: "2026-11-23", Close: "99.0000"},
-	}, monday)
-	checkDailyValues(t, readDailyValues(t, e, e.pid), "", dailyItemFixture{18, "2026-11-21", []dailyPoint{{"2026-11-22", "20.01"}}})
-	if got := e.y.calls(); got != 0 {
-		t.Fatalf("Yahoo chart calls = %d for a weekend-only range", got)
+func TestDailyValuesWeekendOnlyRangeReusesStoredClosesAndYahooResults(t *testing.T) {
+	const saturday, sunday, monday = "2026-11-21", "2026-11-22", "2026-11-23"
+	closes := []marketdata.YahooPoint{
+		{Day: saturday, Close: "99.0000"},
+		{Day: sunday, Close: "10.0050"},
+		{Day: monday, Close: "99.0000"},
+	}
+	sundayValue := []dailyPoint{{sunday, "20.01"}}
+	for _, tc := range []struct {
+		name       string
+		stored     []marketdata.YahooPoint
+		yahoo      []marketdata.YahooPoint
+		points     []dailyPoint
+		yahooCalls int
+	}{
+		{name: "stored Sunday close", stored: closes, points: sundayValue},
+		{name: "Sunday close from Yahoo", yahoo: closes, points: sundayValue, yahooCalls: 1},
+		{name: "Yahoo succeeds without a close", points: []dailyPoint{}, yahooCalls: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := chartSetup(t)
+			now := time.Date(2026, 11, 23, 10, 0, 0, 0, marketdata.Berlin())
+			e.h.clock = func() time.Time { return now }
+			e.h.fx.Now = e.h.clock
+			chartBuy(t, e.h, "google-user-1", e.pid, 18, saturday, "2", "10.00", "20.00")
+			e.y.series["VHYD.L"] = chartSeries{"EUR", tc.yahoo}
+			e.seedHistory(t, 18, "EUR", tc.stored, now)
+			for visit := 1; visit <= 2; visit++ {
+				checkDailyValues(t, readDailyValues(t, e, e.pid), "", dailyItemFixture{18, saturday, tc.points})
+				if got := e.y.calls(); got != tc.yahooCalls {
+					t.Fatalf("visit %d: Yahoo chart calls = %d, want %d", visit, got, tc.yahooCalls)
+				}
+			}
+		})
 	}
 }
 

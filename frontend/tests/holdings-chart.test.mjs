@@ -13,6 +13,7 @@ dom.window.PointerEvent=class extends dom.window.MouseEvent {
 globalThis.PointerEvent=dom.window.PointerEvent;
 globalThis.ResizeObserver=class {observe(){} unobserve(){} disconnect(){}};
 const {render,screen,fireEvent,cleanup,waitFor,within}=await import('@testing-library/react');
+const {ResponsiveContainer}=await import('recharts');
 const {HoldingsChart,HoldingsPlot,HoldingsTooltip,holdingsPlotData}=await import('../components/holdings-chart.tsx');
 const {chartDay,chartModeStorageKey,chartPeriodStorageKey,monthsBefore}=await import('../lib/chart-range.ts');
 const {dateLabel}=await import('../lib/performance.ts');
@@ -115,6 +116,30 @@ test('All shows one dashed current-value overlay and marker, with total and inve
  tooltip.rerender(React.createElement(HoldingsTooltip,{performance:priced,date:date('2020-01-03'),current:true,total:'220.45',mode:'all'}));
  assert.match(tooltip.container.textContent,/Current value · quotes as of 02\.01\.–03\.01\.2020Total: 220,45\s€Invested: 210,03\s€/);
  assert.doesNotMatch(tooltip.container.textContent,/Apple|SAP/);
+});
+
+test('the dashed invested line stays flat until the next purchase and steps up at that date',async t=>{
+ measureChart(t);
+ const spaced={...performance,dates:['2020-01-01','2020-01-15'],investedTotals:['80.00','150.00'],invested:'150.00'};
+ const domain=[date('2020-01-01'),date('2020-01-29')];
+ const plot=React.createElement(HoldingsPlot,{performance:spaced,domain,mode:'all'});
+ const {container}=render(React.createElement(ResponsiveContainer,{width:900,height:340},plot));
+ const line=()=>container.querySelector('path.recharts-line-curve');
+ await waitFor(()=>assert.ok(line()?.getAttribute('d')));
+ assert.equal(line().getAttribute('stroke-dasharray'),'10 5');
+
+ // Recharts can repeat points when extending a step. Keep only the points that move the pen.
+ const path=line().getAttribute('d');
+ const points=path.slice(1).split('L').map(point=>point.split(',').map(Number));
+ const corners=points.filter(([x,y],i)=>i===0 || x!==points[i-1][0] || y!==points[i-1][1]);
+ assert.equal(corners.length,4,path);
+ const [[startX,startY],[beforeX,beforeY],[afterX,afterY],[endX,endY]]=corners;
+ assert.equal(startY,beforeY,path);
+ assert.equal(beforeX,afterX,path);
+ assert.ok(startX<beforeX && afterX<endX && afterY<beforeY,path);
+ assert.equal(afterY,endY,path);
+ // The second purchase is exactly halfway across this domain. Allow SVG coordinate rounding.
+ assert.ok(Math.abs(beforeX-(startX+endX)/2)<0.01,path);
 });
 
 test('top-right selector offers all requested periods, defaults to 12 months and counts back from today',()=>{

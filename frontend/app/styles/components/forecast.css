@@ -9,6 +9,10 @@
 .forecast legend { padding: 0 6px; color: var(--text-muted); font-family: var(--font-mono); font-size: 12px; letter-spacing: var(--label-tracking); text-transform: var(--label-case); }
 .forecast-scenario { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 12px; }
 .forecast-scenario .field-error { grid-column: 1 / -1; margin-bottom: 6px; }
+.forecast-settings-side { display: grid; gap: 16px; min-width: 0; }
+.forecast-horizon-row { display: flex; align-items: center; gap: 8px; }
+.forecast-horizon input { width: 96px; min-height: 40px; text-align: right; }
+.forecast-horizon small { display: block; margin-top: 6px; font-size: 12px; }
 .forecast-rate { display: flex; align-items: center; gap: 6px; margin: 0; }
 .forecast-rate input { width: 96px; min-height: 40px; text-align: right; }
 .forecast-savings { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 4px 20px; }

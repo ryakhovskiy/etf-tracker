@@ -6,7 +6,7 @@ import { api, APIError } from "../lib/api";
 import { chartTickLabel, type ChartRange } from "../lib/chart-range";
 import { instrumentColor, instrumentSlot } from "../lib/colors";
 import {
-  defaultRates, forecastChartData, forecastEnd, formatForecastUnits, parseRate, parseSaving, project, scenarioLabels, scenarios, settingsBody, visibleProjection,
+  defaultHorizonYears, defaultRates, forecastChartData, formatForecastUnits, horizonEnd, horizonMax, horizonMin, parseHorizon, parseRate, parseSaving, project, scenarioLabels, scenarios, settingsBody, settingsHorizon, visibleProjection,
   type ForecastBasis, type ForecastSettings, type Projection, type Scenario,
 } from "../lib/forecast";
 import { axisEuro, dateLabel } from "../lib/performance";
@@ -18,11 +18,12 @@ import { PageSize } from "./table-controls";
 const periodKey = "holdings:forecast-period";
 /** Settings are shown with a decimal comma. */
 const show = (value: string) => value.replace(".", ",");
-type Drafts = { scenario: Scenario; rates: Record<Scenario, string>; savings: Record<number, string> };
+type Drafts = { scenario: Scenario; rates: Record<Scenario, string>; savings: Record<number, string>; horizon: string };
 const fromSettings = (settings: ForecastSettings): Drafts => ({
   scenario: settings.scenario,
   rates: Object.fromEntries(scenarios.map(s => [s, show(settings.rates[s] ?? defaultRates[s])])) as Record<Scenario, string>,
   savings: Object.fromEntries(settings.savings.map(s => [s.instrumentId, show(s.amount)])),
+  horizon: String(settingsHorizon(settings)),
 });
 const dayTime = (date: string) => Date.parse(`${date}T00:00:00Z`);
 
@@ -55,7 +56,7 @@ const noTickers = <div className="chart-empty" role="status" data-testid="foreca
 /** The legend owns nothing: `hidden` lives in Forecast and also drives the tiles and the table. */
 function ForecastChart({ projection, view, start, onToggle }: { projection: Projection; view: Projection; start: string; onToggle: (id: number) => void }) {
   const data = useMemo(() => forecastChartData(projection), [projection]);
-  const bounds: ChartRange = [dayTime(start), dayTime(forecastEnd)];
+  const bounds: ChartRange = [dayTime(start), dayTime(projection.rows[projection.rows.length - 1].date)];
   const shownIds = new Set(view.items.map(item => item.instrumentId));
   return <div data-testid="forecast-chart"><ChartShell title="Projected portfolio value" bounds={bounds} plotLabel="Forecast chart" helpId="forecast-chart-help" defaultPeriod="max" storageKey={periodKey} footer={<>
     <p className="chart-interaction-hint">Toggle tickers to update the chart, tiles and table.</p>
@@ -202,18 +203,22 @@ export function Forecast({ id }: { id: string }) {
   }, [instrumentIds, priced, drafts, saved]);
   const savingErrors = useMemo(() => Object.fromEntries(instrumentIds.map(itemId => [itemId, priced.has(itemId) ? parseSaving(drafts?.savings[itemId] ?? "").error : null])), [instrumentIds, priced, drafts]);
   const rateErrors = useMemo(() => Object.fromEntries(scenarios.map(s => [s, drafts ? parseRate(drafts.rates[s]).error : null])) as Record<Scenario, string | null>, [drafts]);
-  const invalid = Object.values(savingErrors).some(Boolean) || Object.values(rateErrors).some(Boolean);
-  const body = useMemo(() => drafts ? settingsBody(drafts.scenario, drafts.rates, effectiveSavings, instrumentIds) : null, [drafts, effectiveSavings, instrumentIds]);
-  const savedBody = useMemo(() => saved ? settingsBody(saved.scenario, saved.rates, Object.fromEntries(saved.savings.map(s => [s.instrumentId, s.amount])), instrumentIds) : null, [saved, instrumentIds]);
-  const dirty = !!body && !!savedBody && JSON.stringify(body) !== JSON.stringify(savedBody);
+  const horizonParsed = useMemo(() => drafts ? parseHorizon(drafts.horizon) : null, [drafts]);
+  const horizonError = horizonParsed?.error ?? null;
+  const horizonYears = horizonParsed?.value ?? null;
+  const invalid = Object.values(savingErrors).some(Boolean) || Object.values(rateErrors).some(Boolean) || !!horizonError;
+  const body = useMemo(() => drafts ? settingsBody(drafts.scenario, drafts.rates, effectiveSavings, instrumentIds, horizonYears ?? defaultHorizonYears) : null, [drafts, effectiveSavings, instrumentIds, horizonYears]);
+  const savedBody = useMemo(() => saved ? settingsBody(saved.scenario, saved.rates, Object.fromEntries(saved.savings.map(s => [s.instrumentId, s.amount])), instrumentIds, settingsHorizon(saved)) : null, [saved, instrumentIds]);
+  // An invalid length is never sent, so it counts as a change by itself (the saved value is always valid).
+  const dirty = !!body && !!savedBody && (!!horizonError || JSON.stringify(body) !== JSON.stringify(savedBody));
 
   const rate = drafts ? parseRate(drafts.rates[drafts.scenario]).value : null;
   const savingsKey = useMemo(() => JSON.stringify(body?.savings ?? []), [body]);
   const liveProjection = useMemo(() => {
-    if (!basis || rate === null) return null;
+    if (!basis || rate === null || horizonYears === null) return null;
     const savings = Object.fromEntries((JSON.parse(savingsKey) as { instrumentId: number; amount: string }[]).map(s => [s.instrumentId, s.amount]));
-    return project({ start: basis.asOf, items: basis.items, rate, savings, invested: basis.invested, dividendsReceived: basis.dividendsReceived });
-  }, [basis, rate, savingsKey]);
+    return project({ start: basis.asOf, items: basis.items, rate, savings, invested: basis.invested, dividendsReceived: basis.dividendsReceived, horizonYears });
+  }, [basis, rate, savingsKey, horizonYears]);
   const projection = liveProjection;
   // One owner for the legend toggles: the chart, the tiles and the table all read them. Ids of items that left the projection are ignored by visibleProjection.
   const [hiddenTickers, setHiddenTickers] = useState<number[]>([]);
@@ -254,6 +259,7 @@ export function Forecast({ id }: { id: string }) {
         <h2>Projection</h2>
         {incompleteDividends && <p className="hint forecast-notice" role="status" data-testid="forecast-dividend-notice">Dividend figures may be incomplete. <Link href={`/portfolios/${id}/dividends`}>Sync dividends</Link></p>}
         <div className="forecast-settings">
+          <div className="forecast-settings-side">
           <fieldset className="forecast-scenarios" data-testid="forecast-scenarios">
             <legend>Scenario · growth p.a.</legend>
             {scenarios.map(s => <div key={s} className="forecast-scenario">
@@ -263,6 +269,17 @@ export function Forecast({ id }: { id: string }) {
               {rateErrors[s] && <small className="field-error" id={`forecast-rate-error-${s}`} role="alert">{rateErrors[s]}</small>}
             </div>)}
           </fieldset>
+          <fieldset className="forecast-horizon" data-testid="forecast-horizon-group">
+            <legend>Forecast length</legend>
+            <div className="forecast-horizon-row">
+              <label htmlFor="forecast-horizon-input" className="sr-only">Forecast length in years, from {horizonMin} to {horizonMax}</label>
+              <input id="forecast-horizon-input" inputMode="numeric" autoComplete="off" data-testid="forecast-horizon" value={drafts.horizon} aria-invalid={!!horizonError}
+                aria-describedby={horizonError ? "forecast-horizon-error" : "forecast-horizon-note"} onChange={event => edit(d => ({ ...d, horizon: event.target.value }))} /> <span aria-hidden="true">years</span>
+            </div>
+            {horizonError ? <small className="field-error" id="forecast-horizon-error" role="alert">{horizonError}</small>
+              : <small className="muted" id="forecast-horizon-note">Until {dateLabel(horizonEnd(basis.asOf, horizonYears ?? defaultHorizonYears))}</small>}
+          </fieldset>
+          </div>
           <fieldset className="forecast-savings" data-testid="forecast-savings">
             <legend>Monthly saving per ticker (€)</legend>
             {basis.items.map(item => {
@@ -285,7 +302,10 @@ export function Forecast({ id }: { id: string }) {
           </span>
         </div>
         {projection?.excluded.map(item => <p key={item.instrumentId} className="hint forecast-notice" role="status" data-testid="forecast-excluded">No price for {item.ticker}: excluded</p>)}
-        {!projection ? <p className="field-error" role="alert">Enter a valid rate for {scenarioLabels[drafts.scenario]} to see the projection.</p>
+        {!projection ? <>
+          {rate === null && <p className="field-error" role="alert">Enter a valid rate for {scenarioLabels[drafts.scenario]} to see the projection.</p>}
+          {horizonYears === null && <p className="field-error" role="alert" data-testid="forecast-horizon-message">Enter a valid forecast length ({horizonMin} to {horizonMax} years) to see the projection.</p>}
+        </>
           : !projection.items.length ? <p role="status" data-testid="forecast-empty">Nothing to project yet. Enter a monthly saving for a ticker above.</p>
           : <>
             <MemoChart projection={projection} view={view ?? projection} start={basis.asOf} onToggle={toggleTicker} />

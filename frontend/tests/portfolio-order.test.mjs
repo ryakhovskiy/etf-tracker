@@ -28,7 +28,7 @@ const response = portfolios => ({ portfolios, limit: 10 });
 const initial = [summaryPortfolios[2], summaryPortfolios[0]];
 const mount = () => render(React.createElement(AppRouterContext.Provider, { value: { push() {} } }, React.createElement(Portfolios)));
 
-function mockPortfolios(t, handleOrder) {
+function mockPortfolios(t, handleOrder, readPortfolios = portfolios => json(response(portfolios))) {
   let portfolios = initial;
   const calls = [];
   t.mock.method(globalThis, 'fetch', async (url, init = {}) => {
@@ -36,7 +36,7 @@ function mockPortfolios(t, handleOrder) {
     const method = init.method ?? 'GET';
     const body = init.body ? JSON.parse(init.body) : undefined;
     calls.push({ path, method, body });
-    if (path === '/api/portfolios' && method === 'GET') return json(response(portfolios));
+    if (path === '/api/portfolios' && method === 'GET') return readPortfolios(portfolios);
     if (path === '/api/portfolios/order' && method === 'PUT' && handleOrder) {
       return handleOrder(next => { portfolios = next; });
     }
@@ -127,6 +127,46 @@ test('a stale portfolio reorder reloads the server list and displays the notice'
   assert.equal(calls.filter(call => call.method === 'GET' && call.path === '/api/portfolios').length, 2);
 });
 
+test('a stale portfolio reorder still announces the reload if all cards were removed elsewhere', async t => {
+  setCardLayout(t);
+  mockPortfolios(t, setPortfolios => {
+    setPortfolios([]);
+    return json({ error: { code: 'PORTFOLIOS_STALE', message: 'Portfolios changed.' } }, 409);
+  });
+  mount();
+  await keyboardMove();
+  assert.equal((await screen.findByTestId('portfolios-notice')).textContent, 'Your portfolios changed elsewhere. They were reloaded.');
+  assert.equal(screen.queryAllByTestId('portfolio-card').length, 0);
+  assert.ok(screen.getByRole('button', { name: 'Create portfolio' }));
+});
+
+test('a portfolio reload started before a drag cannot overwrite the saved order', async t => {
+  setCardLayout(t);
+  const stale = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  let reads = 0;
+  const saved = [summaryPortfolios[0], { ...summaryPortfolios[2], name: 'Renamed' }];
+  mockPortfolios(t, setPortfolios => {
+    setPortfolios(saved);
+    return json(response(saved));
+  }, portfolios => {
+    if (++reads !== 2) return json(response(portfolios));
+    started.resolve(portfolios);
+    return stale.promise;
+  });
+  mount();
+  await screen.findByRole('link', { name: /Steady/ });
+  fireEvent.click(screen.getByRole('button', { name: 'Rename Steady' }));
+  const rename = within(screen.getByRole('dialog', { name: 'Rename portfolio' }));
+  fireEvent.change(rename.getByLabelText('Name'), { target: { value: 'Renamed' } });
+  fireEvent.click(rename.getByRole('button', { name: 'Save' }));
+  const olderList = await started.promise;
+  await keyboardMove();
+  await screen.findByRole('link', { name: /Renamed/ });
+  await act(async () => stale.resolve(json(response(olderList))));
+  assert.deepEqual(order(), [1, 3]);
+});
+
 test('Escape cancels the reorder, and Rename and Delete still operate on their own cards', async t => {
   setCardLayout(t);
   const calls = mockPortfolios(t);
@@ -145,6 +185,8 @@ test('Escape cancels the reorder, and Rename and Delete still operate on their o
   fireEvent.click(remove.getByRole('button', { name: 'Delete portfolio' }));
   await waitFor(() => assert.deepEqual(order(), [3]));
   assert.equal(firstLink().getAttribute('href'), '/portfolios/3');
+  assert.equal(firstLink().getAttribute('aria-disabled'), null);
+  assert.equal(firstLink().getAttribute('aria-describedby'), null);
   assert.deepEqual(calls.filter(call => call.method !== 'GET'), [
     { path: '/api/portfolios/3', method: 'PATCH', body: { name: 'Renamed' } },
     { path: '/api/portfolios/1', method: 'DELETE', body: undefined },

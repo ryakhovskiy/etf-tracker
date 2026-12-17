@@ -163,6 +163,7 @@ test('a portfolio reload started before a drag cannot overwrite the saved order'
   const olderList = await started.promise;
   await keyboardMove();
   await screen.findByRole('link', { name: /Renamed/ });
+  await waitFor(() => assert.equal(reads, 3));
   await act(async () => stale.resolve(json(response(olderList))));
   assert.deepEqual(order(), [1, 3]);
 });

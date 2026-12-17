@@ -68,19 +68,11 @@ const isDay = (value: string) => {
  // Month 13 or day 32 parse to NaN, which toISOString would throw on.
  return !Number.isNaN(time) && new Date(time).toISOString().slice(0, 10) === value;
 };
-const MONEY = /^-?\d+(?:\.\d+)?$/;
+/** The daily values are EUR strings with exactly 2 decimals (the API contract); anything else is malformed. */
+const MONEY = /^-?\d+\.\d{2}$/;
 /** The daily-values response, or null when it is missing or malformed (the chart then draws as without it). */
 export function parseDailyValues(raw: unknown): DailyValues | null {
  if (typeof raw !== "object" || raw === null) return null;
- // The chart re-parses on every render (pan, zoom): parse each response object once.
- if (parsedCache.has(raw)) return parsedCache.get(raw) ?? null;
- const parsed = parseDaily(raw);
- parsedCache.set(raw, parsed);
- if (parsed) parsedCache.set(parsed, parsed);
- return parsed;
-}
-const parsedCache = new WeakMap<object, DailyValues | null>();
-function parseDaily(raw: object): DailyValues | null {
  const { items, warning } = raw as { items?: unknown; warning?: unknown };
  if (!Array.isArray(items) || (warning !== undefined && typeof warning !== "string")) return null;
  const parsed: DailyItem[] = [];
@@ -101,21 +93,16 @@ const CENTS = /^-?\d+\.\d\d$/;
 const toCents = (value: string) => CENTS.test(value) ? value : new Decimal(value).toFixed(2);
 const ZERO = BigInt(0), HUNDRED = BigInt(100);
 const formatCents = (cents: bigint) => { const abs = cents < ZERO ? -cents : cents; return `${cents < ZERO ? "-" : ""}${abs / HUNDRED}.${String(abs % HUNDRED).padStart(2, "0")}`; };
-const segmentCache = new WeakMap<Performance, WeakMap<object, DailyDay[]>>();
 /**
  * The per-day points between the last purchase and the current-value date, or [] when there are none.
  * Only the positions in `performance.series` count, from `performance.dates.at(-1)` on, so a filtered
  * selection needs no new request. A position without a close on a drawn day carries its last close after
  * its last purchase, or, before its first close, its purchase-price value on the last purchase date.
- * The result is cached per performance and response object: panning and zooming only redraw it.
+ * Pure: callers that redraw often (the chart on pan and zoom) keep the result themselves.
  */
 export function dailySegment(performance: Performance, rawDaily: DailyValues | null | undefined): DailyDay[] {
  if (typeof rawDaily !== "object" || rawDaily === null) return [];
- let byDaily = segmentCache.get(performance);
- if (!byDaily) segmentCache.set(performance, byDaily = new WeakMap());
- let segment = byDaily.get(rawDaily);
- if (!segment) byDaily.set(rawDaily, segment = buildSegment(performance, rawDaily));
- return segment;
+ return buildSegment(performance, rawDaily);
 }
 function buildSegment(performance: Performance, rawDaily: DailyValues): DailyDay[] {
  const current = performance.current;
@@ -125,20 +112,23 @@ function buildSegment(performance: Performance, rawDaily: DailyValues): DailyDay
  if (!daily || !current?.chartPoint || !last || performance.series.length === 0) return [];
  const end = current.asOfTo;
  const byId = new Map(daily.items.map(item => [item.instrumentId, item.points]));
- const lines = performance.series.map(s => ({ id: s.instrumentId, points: byId.get(s.instrumentId) ?? [], purchase: toCents(s.values.at(-1) ?? "0"), at: -1, value: "" }));
+ const lines = performance.series.map(s => ({ id: s.instrumentId, points: byId.get(s.instrumentId) ?? [], purchase: s.values.at(-1) ?? "0", at: -1 }));
  const days = [...new Set(lines.flatMap(line => line.points.map(point => point.day)).filter(day => day > last && day < end))].sort();
+ // Daily closes are canonical (2 decimals), so their sum is exact in integer cents. A purchase value that is
+ // not canonical would be rounded before summing there, so then the sum of the raw strings stays in Decimal.
+ const exact = lines.every(line => CENTS.test(line.purchase));
  return days.map(day => {
   const values: Record<number, string> = {};
-  let total = ZERO;
+  let cents = ZERO;
+  let decimals = new Decimal(0);
   for (const line of lines) {
    // Points are ascending, so the pointer only moves forward.
-   const before = line.at;
    while (line.at + 1 < line.points.length && line.points[line.at + 1].day <= day) line.at++;
-   if (line.at !== before || !line.value) line.value = line.at >= 0 ? toCents(line.points[line.at].value) : line.purchase;
-   values[line.id] = line.value;
-   total += BigInt(line.value.replace(".", ""));
+   const raw = line.at >= 0 ? line.points[line.at].value : line.purchase;
+   values[line.id] = toCents(raw);
+   if (exact) cents += BigInt(raw.replace(".", "")); else decimals = decimals.add(raw);
   }
-  return { day, values, total: formatCents(total) };
+  return { day, values, total: exact ? formatCents(cents) : decimals.toFixed(2) };
  });
 }
 export type ChartDataOptions = {

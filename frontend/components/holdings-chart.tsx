@@ -1,7 +1,7 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AreaChart, Area, ComposedChart, Line, XAxis, YAxis, Tooltip, CartesianGrid, ResponsiveContainer, ReferenceLine } from "recharts";
-import { chartData, dailySegment, euro, today, type DailyValues, type Performance } from "../lib/transactions";
+import { chartData, euro, today, type DailyValues, type Performance } from "../lib/transactions";
 import { axisEuro, dateLabel, quoteDates } from "../lib/performance";
 import { chartDay, chartModeStorageKey, chartTickLabel, defaultChartMode, parseChartMode, type ChartMode, type ChartRange } from "../lib/chart-range";
 import { ChartShell } from "./chart-shell";
@@ -27,22 +27,12 @@ export function HoldingsTooltip({ performance, date, current, total, mode = "spl
  </div>;
 }
 type PlotPoint = ReturnType<typeof chartData>[number];
-const NO_DAILY = {};
-const pointsCache = new WeakMap<Performance, WeakMap<object, Partial<Record<ChartMode, PlotPoint[]>>>>();
-/** The points that do not depend on the visible range, built once per performance, daily response and mode. */
-function basePoints(performance: Performance, mode: ChartMode, daily: DailyValues | null) {
- let byDaily = pointsCache.get(performance);
- if (!byDaily) pointsCache.set(performance, byDaily = new WeakMap());
- const key = daily ?? NO_DAILY;
- let byMode = byDaily.get(key);
- if (!byMode) byDaily.set(key, byMode = {});
- return byMode[mode] ??= chartData(performance, { all: mode === "all", daily });
-}
 // Keep the last known value visible through today without labelling it as a new
 // purchase or quote. Tooltips on this continuation retain the actual source date.
-// Panning and zooming only move `end`, so the cached base points are reused and the boundary is appended here.
-export function holdingsPlotData(performance: Performance, end: number, mode: ChartMode = "split", daily: DailyValues | null = null) {
- const points = [...basePoints(performance, mode, daily)];
+// `base` are the points that do not depend on the visible range (`chartData`, built once per performance,
+// daily response and mode by HoldingsChart); panning and zooming only move `end`, so only the boundary is appended here.
+export function holdingsPlotData(performance: Performance, end: number, mode: ChartMode = "split", daily: DailyValues | null = null, base: PlotPoint[] = chartData(performance, { all: mode === "all", daily })) {
+ const points = [...base];
  const last = points.at(-1);
  if (last && end > Number(last.date)) points.push({ ...last, date: end, sourceDate: last.date, isBoundary: true });
  return points;
@@ -60,9 +50,9 @@ const currentLineFor = (performance: Performance, domain: ChartRange) => {
 };
 
 /** "All" mode: the portfolio total as one area in one colour, plus the cumulative invested amount as a line on top. */
-function AllHoldingsPlot({ performance, domain, dragging, daily }: { performance: Performance; domain: ChartRange; dragging: boolean; daily: DailyValues | null }) {
+function AllHoldingsPlot({ performance, domain, dragging, daily, getPoints }: { performance: Performance; domain: ChartRange; dragging: boolean; daily: DailyValues | null; getPoints?: () => PlotPoint[] }) {
  const current = performance.current;
- return <ComposedChart data={holdingsPlotData(performance, domain[1], "all", daily)} margin={margin}>
+ return <ComposedChart data={holdingsPlotData(performance, domain[1], "all", daily, getPoints?.())} margin={margin}>
    <CartesianGrid strokeDasharray="3 3" vertical={false}/>
    <XAxis minTickGap={32} tickMargin={10} tick={{fontSize:12}} dataKey="date" type="number" scale="time" domain={domain} allowDataOverflow tickFormatter={value => chartTickLabel(value, domain)}/>
    <YAxis width="auto" tickFormatter={axisEuro}/>
@@ -74,10 +64,10 @@ function AllHoldingsPlot({ performance, domain, dragging, daily }: { performance
   </ComposedChart>;
 }
 
-export function HoldingsPlot({ performance, domain, dragging = false, mode = "split", daily = null }: { performance: Performance; domain: ChartRange; dragging?: boolean; mode?: ChartMode; daily?: DailyValues | null }) {
- if (mode === "all") return <AllHoldingsPlot performance={performance} domain={domain} dragging={dragging} daily={daily}/>;
+export function HoldingsPlot({ performance, domain, dragging = false, mode = "split", daily = null, getPoints }: { performance: Performance; domain: ChartRange; dragging?: boolean; mode?: ChartMode; daily?: DailyValues | null; /** Returns the prebuilt `chartData` for this performance, daily response and mode (asked only when the plot draws). */ getPoints?: () => PlotPoint[] }) {
+ if (mode === "all") return <AllHoldingsPlot performance={performance} domain={domain} dragging={dragging} daily={daily} getPoints={getPoints}/>;
  const current = performance.current;
- return <AreaChart data={holdingsPlotData(performance, domain[1], "split", daily)} margin={{ top: 30, right: 30, bottom: 10, left: 0 }}>
+ return <AreaChart data={holdingsPlotData(performance, domain[1], "split", daily, getPoints?.())} margin={{ top: 30, right: 30, bottom: 10, left: 0 }}>
    <CartesianGrid strokeDasharray="3 3" vertical={false}/>
    <XAxis minTickGap={32} tickMargin={10} tick={{fontSize:12}} dataKey="date" type="number" scale="time" domain={domain} allowDataOverflow tickFormatter={value => chartTickLabel(value, domain)}/>
    {/* Recharts measures the rendered tick text and reserves its widest width. */}
@@ -96,16 +86,23 @@ function ChartModeToggle({ mode, onChange }: { mode: ChartMode; onChange: (mode:
  </div>;
 }
 
-/** Whether the daily-closes segment has any point to draw for this selection. */
-const hasDailySegment = (performance: Performance, daily: DailyValues | null) => dailySegment(performance, daily).length > 0;
-
 export function HoldingsChart({ performance, instruments = performance.series, historyStart, hiddenIds = [], onToggleInstrument, daily = null, dailyIncomplete = false }: { performance: Performance; instruments?: Performance["series"]; historyStart?: string; hiddenIds?: number[]; onToggleInstrument?: (instrumentId: number) => void; daily?: DailyValues | null; /** The daily request failed or came back with a warning. */ dailyIncomplete?: boolean }) {
  const first = Date.parse(`${historyStart ?? performance.dates[0] ?? today()}T00:00:00Z`);
  const last = Math.max(first, Date.parse(`${today()}T00:00:00Z`), performance.current?.chartPoint ? Date.parse(`${performance.current.asOfTo}T00:00:00Z`) : first);
  const bounds: ChartRange = [first, last === first ? first + chartDay - 1 : last];
  const current = performance.current;
- const dailyShown = hasDailySegment(performance, daily);
  const [mode, setMode] = useState<ChartMode>(defaultChartMode);
+ // Everything that does not depend on the visible range is built once per performance, daily response and mode, when
+ // first needed (the plot, or the legend label); pan and zoom only redraw it. The legend reads the same result.
+ const built = useRef<{ performance: Performance; daily: DailyValues | null; mode: ChartMode; points: PlotPoint[] } | null>(null);
+ const plotPoints = () => {
+  const hit = built.current;
+  if (hit && hit.performance === performance && hit.daily === daily && hit.mode === mode) return hit.points;
+  const points = chartData(performance, { all: mode === "all", daily });
+  built.current = { performance, daily, mode, points };
+  return points;
+ };
+ const dailyShown = !!daily && plotPoints().some(point => point.isDaily);
  // Read the stored choice after mount so server and client render the same first paint.
  useEffect(() => {
   try {
@@ -121,6 +118,6 @@ export function HoldingsChart({ performance, instruments = performance.series, h
   {onToggleInstrument && <p className="chart-interaction-hint">Toggle positions to update the chart and figures above.</p>}
   <div className="chart-legend" role="group" aria-label="Chart positions">{instruments.map(s => onToggleInstrument ? <button key={s.instrumentId} type="button" aria-pressed={!hiddenIds.includes(s.instrumentId)} onClick={() => onToggleInstrument(s.instrumentId)}><i style={{ background: instrumentColor(s.instrumentId) }}/><span>{s.name}</span></button> : <span key={s.instrumentId}><i style={{ background: instrumentColor(s.instrumentId) }}/>{s.name}</span>)}{mode === "all" && <span><i className="invested-line"/>Invested</span>}{current && <span><i className="current-line"/>{dailyShown ? "Market value (daily closes, quotes)" : "Current value (quotes)"}</span>}</div>{current && !current.chartPoint && <p className="hint">Quotes are older than your last transaction. Fetch again to update the chart.</p>}{current?.chartPoint && dailyIncomplete && <p className="hint" role="status" data-testid="daily-values-hint">Daily values could not be loaded completely. Where they are missing, the line runs straight to the current value.</p>}
  </>}>
-  {({ range, dragging }) => performance.series.length ? <ResponsiveContainer width="100%" height={340}><HoldingsPlot performance={performance} domain={range} dragging={dragging} mode={mode} daily={daily}/></ResponsiveContainer> : <div className="chart-empty" role="status">No positions selected. Use the legend to show a position.</div>}
+  {({ range, dragging }) => performance.series.length ? <ResponsiveContainer width="100%" height={340}><HoldingsPlot performance={performance} domain={range} dragging={dragging} mode={mode} daily={daily} getPoints={plotPoints}/></ResponsiveContainer> : <div className="chart-empty" role="status">No positions selected. Use the legend to show a position.</div>}
  </ChartShell>;
 }

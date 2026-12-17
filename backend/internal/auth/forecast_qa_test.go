@@ -174,9 +174,10 @@ func TestForecastQASettingsValidationAndAtomicReplacement(t *testing.T) {
 		assertSettings(t, request("GET", ""), saved)
 	})
 
+	const changedSettingsJSON = `{"scenario":"NORMAL","rates":{"OPTIMISTIC":"7","REALISTIC":"10","NORMAL":"2","PESSIMISTIC":"-3"},"savings":[{"instrumentId":2,"amount":"70"}],%s}`
 	t.Run("wrong JSON types for horizon are invalid bodies and preserve settings", func(t *testing.T) {
 		for _, bad := range []string{`"10"`, "10.5", "10.0", "1e1", "{}", "[]", "true"} {
-			body := fmt.Sprintf(`{"scenario":"NORMAL","rates":{"OPTIMISTIC":"7","REALISTIC":"10","NORMAL":"2","PESSIMISTIC":"-3"},"savings":[{"instrumentId":2,"amount":"70"}],"horizonYears":%s}`, bad)
+			body := fmt.Sprintf(changedSettingsJSON, `"horizonYears":`+bad)
 			out := forecastQAJSON[forecastQAError](t, request("PUT", body), http.StatusBadRequest)
 			if out.Error.Code != "INVALID_BODY" {
 				t.Errorf("horizon %q: want INVALID_BODY, got %+v", bad, out)
@@ -188,7 +189,7 @@ func TestForecastQASettingsValidationAndAtomicReplacement(t *testing.T) {
 	t.Run("integer horizon overflow is a field error and preserves settings", func(t *testing.T) {
 		for _, raw := range []string{"9223372036854775808", "-9223372036854775809"} {
 			t.Run(raw, func(t *testing.T) {
-				body := fmt.Sprintf(`{"scenario":"NORMAL","rates":{"OPTIMISTIC":"7","REALISTIC":"10","NORMAL":"2","PESSIMISTIC":"-3"},"savings":[{"instrumentId":2,"amount":"70"}],"horizonYears":%s}`, raw)
+				body := fmt.Sprintf(changedSettingsJSON, `"horizonYears":`+raw)
 				out := forecastQAJSON[forecastQAError](t, request("PUT", body), http.StatusBadRequest)
 				if out.Error.Code != "INVALID_FORECAST_SETTINGS" ||
 					out.Error.Fields["horizonYears"] != "Enter a whole number of years from 5 to 60." {
@@ -196,6 +197,16 @@ func TestForecastQASettingsValidationAndAtomicReplacement(t *testing.T) {
 				}
 				assertSettings(t, request("GET", ""), saved)
 			})
+		}
+	})
+
+	t.Run("a duplicate horizon with an invalid occurrence rejects the whole body", func(t *testing.T) {
+		for _, fields := range []string{`"horizonYears":"10","horizonYears":10`, `"horizonYears":10,"horizonYears":"10"`} {
+			out := forecastQAJSON[forecastQAError](t, request("PUT", fmt.Sprintf(changedSettingsJSON, fields)), http.StatusBadRequest)
+			if out.Error.Code != "INVALID_BODY" {
+				t.Errorf("%s: want INVALID_BODY, got %+v", fields, out)
+			}
+			assertSettings(t, request("GET", ""), saved)
 		}
 	})
 

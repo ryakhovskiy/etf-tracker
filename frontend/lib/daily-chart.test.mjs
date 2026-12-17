@@ -68,6 +68,8 @@ test('an absent or malformed daily response leaves the original chart data intac
     {},
     { items: null },
     { items: [{ instrumentId: 7, from: '2026-11-02', points: points(['2026-11-06', 'not money']) }] },
+    { items: [{ instrumentId: 7, from: '2026-11-02', points: points(['2026-11-06', '100.0']) }] },
+    { items: [{ instrumentId: 7, from: '2026-11-02', points: points(['2026-11-06', '100.001']) }] },
     { items: [{ instrumentId: 7, from: '2026-11-02', points: points(['2026-11-31', '100.00']) }] },
     { items: [{ instrumentId: 7, from: '2026-11-02', points: points(['2026-11-32', '100.00']) }] },
     { items: [{ instrumentId: 7, from: '2026-13-01', points: [] }] },
@@ -83,6 +85,16 @@ test('an absent or malformed daily response leaves the original chart data intac
       assert.deepEqual(chartData(performance, { all, daily: absent }), baseline);
     }
   }
+});
+
+test('daily chart output reflects new values without changing its inputs or earlier output', () => {
+  const raw = structuredClone(daily);
+  const before = chartData(performance, { daily: raw });
+  assert.deepEqual(raw, daily);
+  raw.items[0].points[2].value = '111.05';
+  const after = chartData(performance, { daily: raw });
+  assert.equal(before.find(point => point.date === date('2026-11-06')).total, '140.05');
+  assert.equal(after.find(point => point.date === date('2026-11-06')).total, '141.05');
 });
 
 test('without a current chart point, even usable daily closes leave the purchase chart unchanged', () => {

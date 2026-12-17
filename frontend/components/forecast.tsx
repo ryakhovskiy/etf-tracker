@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import Decimal from "decimal.js";
 import { api, APIError } from "../lib/api";
@@ -27,26 +27,26 @@ const fromSettings = (settings: ForecastSettings): Drafts => ({
 });
 const dayTime = (date: string) => Date.parse(`${date}T00:00:00Z`);
 
-function ForecastTooltip({ projection, k, items }: { projection: Projection; k: number; items: Projection["items"] }) {
-  const row = projection.rows[k];
+/** `view` is the projection with hidden tickers removed: its items are the plotted series and its rows carry the visible total. */
+function ForecastTooltip({ view, k }: { view: Projection; k: number }) {
+  const row = view.rows[k];
   if (!row) return null;
-  const shown = items;
-  const total = shown.reduce((sum, item) => sum.add(row.values[item.instrumentId]), new Decimal(0));
+  const shown = view.items;
   return <div className="chart-tooltip" data-testid="forecast-tooltip">
     <strong>{dateLabel(row.date)}</strong>
     {shown.map(item => <p key={item.instrumentId}><i style={{ background: instrumentColor(item.instrumentId) }} />{item.name}: {euro(row.values[item.instrumentId])}</p>)}
-    <p><strong>Total: {euro(total.toFixed())}</strong></p>
+    <p><strong>Total: {euro(row.total)}</strong></p>
   </div>;
 }
 
-function ForecastPlot({ projection, visible, data, domain, dragging }: { projection: Projection; visible: Projection["items"]; data: ReturnType<typeof forecastChartData>; domain: ChartRange; dragging: boolean }) {
+function ForecastPlot({ view, data, domain, dragging }: { view: Projection; data: ReturnType<typeof forecastChartData>; domain: ChartRange; dragging: boolean }) {
   return <AreaChart data={data} margin={{ top: 30, right: 30, bottom: 10, left: 0 }}>
     <CartesianGrid strokeDasharray="3 3" vertical={false} />
     <XAxis minTickGap={32} tickMargin={10} tick={{ fontSize: 12 }} dataKey="date" type="number" scale="time" domain={domain} allowDataOverflow
       tickFormatter={value => chartTickLabel(value, domain)} />
     <YAxis width="auto" tickFormatter={axisEuro} />
-    <Tooltip active={dragging ? false : undefined} content={({ active, payload, label }) => active && payload?.length && Number(label) >= domain[0] && Number(label) <= domain[1] ? <ForecastTooltip projection={projection} k={Number(payload[0].payload.k)} items={visible} /> : null} />
-    {visible.map(item => <Area key={item.instrumentId} dataKey={`i${item.instrumentId}`} name={item.name} stackId="forecast" type="linear"
+    <Tooltip active={dragging ? false : undefined} content={({ active, payload, label }) => active && payload?.length && Number(label) >= domain[0] && Number(label) <= domain[1] ? <ForecastTooltip view={view} k={Number(payload[0].payload.k)} /> : null} />
+    {view.items.map(item => <Area key={item.instrumentId} dataKey={`i${item.instrumentId}`} name={item.name} stackId="forecast" type="linear"
       stroke={instrumentColor(item.instrumentId)} fill={instrumentColor(item.instrumentId)} fillOpacity={0.65} isAnimationActive={false} />)}
   </AreaChart>;
 }
@@ -54,17 +54,16 @@ function ForecastPlot({ projection, visible, data, domain, dragging }: { project
 const noTickers = <div className="chart-empty" role="status" data-testid="forecast-no-tickers">No tickers selected. Use the legend to show a ticker.</div>;
 
 /** The legend owns nothing: `hidden` lives in Forecast and also drives the tiles and the table. */
-function ForecastChart({ projection, start, hidden, onToggle }: { projection: Projection; start: string; hidden: number[]; onToggle: (id: number) => void }) {
+function ForecastChart({ projection, view, start, onToggle }: { projection: Projection; view: Projection; start: string; onToggle: (id: number) => void }) {
   const data = useMemo(() => forecastChartData(projection), [projection]);
   const bounds: ChartRange = [dayTime(start), dayTime(forecastEnd)];
-  // Hidden ids can outlive their series (a saving set back to zero), so everything renders from the current visible list.
-  const visible = projection.items.filter(item => !hidden.includes(item.instrumentId));
+  const shownIds = new Set(view.items.map(item => item.instrumentId));
   return <div data-testid="forecast-chart"><ChartShell title="Projected portfolio value" bounds={bounds} plotLabel="Forecast chart" helpId="forecast-chart-help" defaultPeriod="max" storageKey={periodKey} footer={<>
     <p className="chart-interaction-hint">Toggle tickers to update the chart, tiles and table.</p>
-    <div className="chart-legend" role="group" aria-label="Chart tickers">{projection.items.map(item => <button key={item.instrumentId} type="button" aria-pressed={!hidden.includes(item.instrumentId)} onClick={() => onToggle(item.instrumentId)}><i style={{ background: instrumentColor(item.instrumentId) }} /><span>{item.name}</span></button>)}</div>
+    <div className="chart-legend" role="group" aria-label="Chart tickers">{projection.items.map(item => <button key={item.instrumentId} type="button" aria-pressed={shownIds.has(item.instrumentId)} onClick={() => onToggle(item.instrumentId)}><i style={{ background: instrumentColor(item.instrumentId) }} /><span>{item.name}</span></button>)}</div>
   </>}>
-    {({ range, dragging }) => visible.length
-      ? <ResponsiveContainer width="100%" height={340}><ForecastPlot projection={projection} visible={visible} data={data} domain={range} dragging={dragging} /></ResponsiveContainer>
+    {({ range, dragging }) => view.items.length
+      ? <ResponsiveContainer width="100%" height={340}><ForecastPlot view={view} data={data} domain={range} dragging={dragging} /></ResponsiveContainer>
       : noTickers}
   </ChartShell></div>;
 }
@@ -220,7 +219,7 @@ export function Forecast({ id }: { id: string }) {
   // One owner for the legend toggles: the chart, the tiles and the table all read them. Ids of items that left the projection are ignored by visibleProjection.
   const [hiddenTickers, setHiddenTickers] = useState<number[]>([]);
   useEffect(() => { setHiddenTickers(current => current.length ? [] : current); }, [id]);
-  const toggleTicker = (itemId: number) => setHiddenTickers(current => current.includes(itemId) ? current.filter(value => value !== itemId) : [...current, itemId]);
+  const toggleTicker = useCallback((itemId: number) => setHiddenTickers(current => current.includes(itemId) ? current.filter(value => value !== itemId) : [...current, itemId]), []);
   const view = useMemo(() => projection && visibleProjection(projection, hiddenTickers), [projection, hiddenTickers]);
   const columns = useForecastColumns();
 
@@ -290,7 +289,7 @@ export function Forecast({ id }: { id: string }) {
         {!projection ? <p className="field-error" role="alert">Enter a valid rate for {scenarioLabels[drafts.scenario]} to see the projection.</p>
           : !projection.items.length ? <p role="status" data-testid="forecast-empty">Nothing to project yet. Enter a monthly saving for a ticker above.</p>
           : <>
-            <MemoChart projection={projection} start={basis.asOf} hidden={hiddenTickers} onToggle={toggleTicker} />
+            <MemoChart projection={projection} view={view ?? projection} start={basis.asOf} onToggle={toggleTicker} />
             {view && view.items.length ? <>
               <Tiles projection={view} />
               <ForecastTable projection={view} columns={columns} />

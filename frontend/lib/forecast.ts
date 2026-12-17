@@ -191,22 +191,28 @@ function yearTiles(rows: ProjectionRow[], start: string): Tile[] {
 
 /**
  * The projection as seen with some items hidden: only the visible items, and every total recomputed from them.
- * Per row, volume (`total`) is the sum of the visible values; invested and dividends are the all-items figures minus
- * each hidden item's own part (what it has put in / paid so far, plus its monthly saving times k, or its simulated dividends up to k).
+ * Per row, volume (`total`) is the sum of the visible values. Invested and dividends start from the basis figures (today's, at k = 0)
+ * minus each hidden item's own part of them, then add what the visible items add by month k: their monthly savings times k, and their
+ * cumulative simulated dividends, taken directly so they match a projection of the visible items alone.
  * Nothing hidden returns the projection itself, so every number stays exactly what `project` computed. Exact decimals, no rounding.
  */
 export function visibleProjection(projection: Projection, hidden: readonly number[]): Projection {
   const gone = new Set(hidden.filter(id => projection.items.some(item => item.instrumentId === id)));
   if (!gone.size) return projection;
   const items = projection.items.filter(item => !gone.has(item.instrumentId));
+  // Row 0 is today: its invested and dividends are exactly the basis figures.
+  let invested0 = new Decimal(projection.rows[0].invested), dividends0 = new Decimal(projection.rows[0].dividends);
+  for (const id of gone) {
+    invested0 = invested0.sub(projection.bases[id].invested);
+    dividends0 = dividends0.sub(projection.bases[id].dividendsReceived);
+  }
   const rows = projection.rows.map(row => {
-    let total = new Decimal(0), invested = new Decimal(row.invested), dividends = new Decimal(row.dividends);
-    for (const item of projection.items) {
-      const id = item.instrumentId;
-      if (!gone.has(id)) { total = total.add(row.values[id]); continue; }
-      const base = projection.bases[id];
-      invested = invested.sub(new Decimal(base.invested).add(new Decimal(base.saving).mul(row.k)));
-      dividends = dividends.sub(new Decimal(base.dividendsReceived).add(base.simulatedDividends[row.k]));
+    let total = new Decimal(0), invested = invested0, dividends = dividends0;
+    for (const item of items) {
+      const id = item.instrumentId, base = projection.bases[id];
+      total = total.add(row.values[id]);
+      invested = invested.add(new Decimal(base.saving).mul(row.k));
+      dividends = dividends.add(base.simulatedDividends[row.k]);
     }
     return { ...row, total: total.toFixed(), invested: invested.toFixed(), dividends: dividends.toFixed() };
   });

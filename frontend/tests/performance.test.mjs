@@ -15,7 +15,7 @@ const { HoldingsChart, HoldingsPlot, HoldingsTooltip } = await import('../compon
 
 const plotFor = performance => HoldingsPlot({ performance, domain: [Date.parse(`${performance.dates[0]}T00:00:00Z`), Date.parse(`${performance.current?.chartPoint ? performance.current.asOfTo : performance.dates.at(-1)}T00:00:00Z`)] });
 const { Dashboard } = await import('../components/dashboard.tsx');
-const { PortfolioUpdatesProvider } = await import('../components/portfolio-updates.tsx');
+const { PortfolioUpdatesProvider, usePortfolioUpdates } = await import('../components/portfolio-updates.tsx');
 const { PerformanceOverview: SelectionOverview } = await import('../components/performance-overview.tsx');
 const { useInstrumentSelection } = await import('../components/use-instrument-selection.ts');
 // The Dashboard owns the selection; this harness owns it for tests that mount the overview alone.
@@ -47,6 +47,7 @@ function selectionAPI(t,override=()=>undefined){
   if(overridden!==undefined)return overridden;
   if(url.includes('/performance?instrumentIds='))return json({'1':appleSelection,'2':sapSelection,'':emptySelection}[new URL(url,'http://localhost').searchParams.get('instrumentIds')]);
   if(url.endsWith('/performance'))return json(fullSelection);
+  if(url.endsWith('/daily-values'))return json({items:[]});
   if(url.includes('/transactions?'))return json({lines:[],total:0,page:1,groups:{}});
   if(url.includes('/estimate'))return json(estimate(0,10,{fresh:[1],noSymbol:[2]}));
   if(url.endsWith('/portfolios/1'))return json({itemCount:2});
@@ -55,6 +56,89 @@ function selectionAPI(t,override=()=>undefined){
  return calls;
 }
 const figureValue=label=>within(screen.getByLabelText('Portfolio figures')).getByText(label,{exact:true}).parentElement.querySelector('strong').textContent;
+
+const dailyFixture = { items: [
+ { instrumentId: 1, from: '2026-11-01', points: [{ day: '2026-11-02', value: '800.00' }, { day: '2026-11-03', value: '105.00' }] },
+] };
+const dailyRequests = calls => calls.filter(({url}) => url.endsWith('/api/portfolios/1/daily-values'));
+
+test('dashboard figures render before daily values, and the legend filters without refetching them', async t => {
+ t.mock.method(HTMLElement.prototype, 'getBoundingClientRect', () => new dom.window.DOMRect(0, 0, 900, 340));
+ const pending = Promise.withResolvers();
+ const calls = selectionAPI(t, url => url.endsWith('/daily-values') ? pending.promise : undefined);
+ const view = render(React.createElement(Dashboard, { id: '1' }));
+ const legend = within(await screen.findByRole('group', { name: 'Chart positions' }));
+ const plotPath = () => view.container.querySelector('path.recharts-area-curve[stroke-dasharray="6 4"]')?.getAttribute('d');
+ await legend.findByText('Current value (quotes)');
+ await waitFor(() => assert.ok(plotPath()));
+ const originalPath = plotPath();
+ assert.equal(figureValue('Current value'), '220,00 €');
+ assert.equal(figureValue('Total invested'), '200,00 €');
+ assert.equal(dailyRequests(calls).length, 1);
+ assert.equal(screen.queryAllByTestId('daily-values-hint').length, 0);
+
+ await act(async () => pending.resolve(json(dailyFixture)));
+ await legend.findByText('Market value (daily closes, quotes)');
+ await waitFor(() => assert.ok(plotPath() && plotPath() !== originalPath));
+ fireEvent.click(legend.getByRole('button', { name: 'SAP', exact: true }));
+ await waitFor(() => assert.equal(figureValue('Total invested'), '100,00 €'));
+ assert.equal(dailyRequests(calls).length, 1);
+ assert.equal(legend.getByText('Market value (daily closes, quotes)').textContent, 'Market value (daily closes, quotes)');
+});
+
+test('daily requests start on the dashboard visit and run again after performance changes', async t => {
+ const calls = selectionAPI(t, url => url.endsWith('/daily-values') ? json(dailyFixture) : undefined);
+ function DashboardWithRefresh() {
+  const {changed} = usePortfolioUpdates();
+  return React.createElement(React.Fragment, null,
+   React.createElement('button', {onClick: changed}, 'Report portfolio change'),
+   React.createElement(Dashboard, {id: '1'}));
+ }
+ const panels = activeTab => React.createElement(PortfolioUpdatesProvider, {activeTab}, React.createElement(DashboardWithRefresh));
+ const view = render(panels('items'));
+ await screen.findByText('Current value (quotes)');
+ assert.equal(dailyRequests(calls).length, 0);
+ view.rerender(panels('dashboard'));
+ await screen.findByText('Market value (daily closes, quotes)');
+ assert.equal(dailyRequests(calls).length, 1);
+ fireEvent.click(screen.getByRole('button', {name: 'Report portfolio change'}));
+ await waitFor(() => assert.equal(dailyRequests(calls).length, 2));
+ await screen.findByText('Market value (daily closes, quotes)');
+});
+
+test('daily-value failures and malformed responses show a hint while retaining the current quote', async t => {
+ for (const [name, result] of [
+  ['failed request', () => json({error: {code: 'INTERNAL_ERROR', message: 'Unavailable.'}}, 500)],
+  ['malformed response', () => json({items: null})],
+  ['partial response', () => json({...dailyFixture, warning: 'YAHOO_UNAVAILABLE'})],
+ ]) {
+  await t.test(name, async subtest => {
+   selectionAPI(subtest, url => url.endsWith('/daily-values') ? result() : undefined);
+   const view = render(React.createElement(Dashboard, { id: '1' }));
+   try {
+    assert.match((await screen.findByTestId('daily-values-hint')).textContent, /Daily values could not be loaded completely/);
+    assert.equal(figureValue('Current value'), '220,00 €');
+    const expected = name === 'partial response' ? 'Market value (daily closes, quotes)' : 'Current value (quotes)';
+    assert.equal(screen.getByText(expected).textContent, expected);
+   } finally { view.unmount(); }
+  });
+ }
+});
+
+test('daily tooltips show date and closes in Split and total and invested in All', () => {
+ const point = { performance: fullSelection, date: Date.parse('2026-11-03T00:00:00Z'), current: false, total: '205.00', dailyValues: {1: '105.00', 2: '100.00'} };
+ const view = render(React.createElement(HoldingsTooltip, { ...point, mode: 'split' }));
+ assert.equal(screen.getByTestId('daily-close-label').textContent, 'Market value at the daily close');
+ assert.equal(screen.getByText('03.11.2026').textContent, '03.11.2026');
+ assert.match(screen.getByText(/Apple:/).textContent, /105,00/);
+ assert.match(screen.getByText(/SAP:/).textContent, /100,00/);
+ view.rerender(React.createElement(HoldingsTooltip, { ...point, mode: 'all' }));
+ assert.match(screen.getByText(/Total:/).textContent, /205,00/);
+ assert.match(screen.getByText(/Invested:/).textContent, /200,00/);
+ view.rerender(React.createElement(HoldingsTooltip, { performance: fullSelection, date: Date.parse('2026-11-04T00:00:00Z'), current: true, total: '220.00', mode: 'all' }));
+ assert.equal(screen.queryAllByTestId('daily-close-label').length, 0);
+ assert.match(screen.getByText(/Current value · quotes as of/).textContent, /04\.11\.2026/);
+});
 
 test('legend toggles remove positions and recalculate all five figures, quote metadata and chart areas',async t=>{
  t.mock.method(HTMLElement.prototype,'getBoundingClientRect',()=>({x:0,y:0,left:0,top:0,right:900,bottom:340,width:900,height:340}));

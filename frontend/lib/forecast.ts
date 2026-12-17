@@ -80,8 +80,8 @@ export type ProjectionRow = {
 /** What one projected item contributes to the portfolio-wide invested and dividends figures, so hiding it can take that part out again. */
 export type ProjectionBase = {
   invested: string; dividendsReceived: string; saving: string;
-  /** Dividends simulated for this item from today up to month k (cumulative, exact), indexed by k. */
-  simulatedDividends: string[];
+  /** Dividends this item adds in month k, exactly as the projection loop computed them (index 0 is today: "0"). */
+  monthlyDividends: string[];
 };
 export type Tile = { year: number; date: string; invested: string; volume: string; dividends: string; withDividends: string };
 export type Projection = {
@@ -134,23 +134,23 @@ export function project(input: ProjectionInput): Projection {
     if (units0.isZero() && saving.isZero()) continue;
     let dividend = new Decimal(0);
     try { if (item.annualDividendPerUnitEur) dividend = new Decimal(item.annualDividendPerUnitEur); } catch { /* null counts as 0 */ }
-    const base = { invested: amount(item.invested).toFixed(), dividendsReceived: amount(item.dividendsReceived).toFixed(), saving: saving.toFixed(), simulatedDividends: [] as string[] };
+    const base = { invested: amount(item.invested).toFixed(), dividendsReceived: amount(item.dividendsReceived).toFixed(), saving: saving.toFixed(), monthlyDividends: [] as string[] };
     included.push({ ...meta, price0, units0, saving, yieldYear: dividend.div(price0), base });
   }
   const monthlySaving = included.reduce((sum, item) => sum.add(item.saving), new Decimal(0));
   let prices = included.map(item => item.price0);
   let held = included.map(item => item.units0);
   let dividends = new Decimal(input.dividendsReceived);
-  const simulated = included.map(() => new Decimal(0));
   const invested0 = new Decimal(input.invested);
   const rows: ProjectionRow[] = [];
   for (let k = 0; k <= K; k++) {
-    if (k > 0) {
+    if (k === 0) included.forEach(item => item.base.monthlyDividends.push("0"));
+    else {
       const nextPrices = prices.map(price => price.mul(growth));
       included.forEach((item, i) => {
         const part = held[i].mul(nextPrices[i]).mul(item.yieldYear).div(12);
         dividends = dividends.add(part);
-        simulated[i] = simulated[i].add(part);
+        item.base.monthlyDividends.push(part.toFixed());
       });
       prices = nextPrices;
       held = held.map((units, i) => units.add(included[i].saving.div(prices[i])));
@@ -163,7 +163,6 @@ export function project(input: ProjectionInput): Projection {
       row.prices[item.instrumentId] = prices[i].toFixed();
       row.units[item.instrumentId] = held[i].toFixed();
       row.values[item.instrumentId] = value.toFixed();
-      item.base.simulatedDividends.push(simulated[i].toFixed());
     });
     row.total = total.toFixed();
     row.invested = invested0.add(monthlySaving.mul(k)).toFixed();
@@ -192,8 +191,8 @@ function yearTiles(rows: ProjectionRow[], start: string): Tile[] {
 /**
  * The projection as seen with some items hidden: only the visible items, and every total recomputed from them.
  * Per row, volume (`total`) is the sum of the visible values. Invested and dividends start from the basis figures (today's, at k = 0)
- * minus each hidden item's own part of them, then add what the visible items add by month k: their monthly savings times k, and their
- * cumulative simulated dividends, taken directly so they match a projection of the visible items alone.
+ * minus each hidden item's own part of them, then add what the visible items add: their monthly savings times k, and their monthly
+ * dividends, accumulated month by month in item order, i.e. the same operations in the same order as a projection of the visible items alone.
  * Nothing hidden returns the projection itself, so every number stays exactly what `project` computed. Exact decimals, no rounding.
  */
 export function visibleProjection(projection: Projection, hidden: readonly number[]): Projection {
@@ -206,13 +205,14 @@ export function visibleProjection(projection: Projection, hidden: readonly numbe
     invested0 = invested0.sub(projection.bases[id].invested);
     dividends0 = dividends0.sub(projection.bases[id].dividendsReceived);
   }
+  let dividends = dividends0;
   const rows = projection.rows.map(row => {
-    let total = new Decimal(0), invested = invested0, dividends = dividends0;
+    let total = new Decimal(0), invested = invested0;
     for (const item of items) {
       const id = item.instrumentId, base = projection.bases[id];
       total = total.add(row.values[id]);
       invested = invested.add(new Decimal(base.saving).mul(row.k));
-      dividends = dividends.add(base.simulatedDividends[row.k]);
+      if (row.k > 0) dividends = dividends.add(base.monthlyDividends[row.k]);
     }
     return { ...row, total: total.toFixed(), invested: invested.toFixed(), dividends: dividends.toFixed() };
   });

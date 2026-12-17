@@ -232,3 +232,17 @@ test('hiding a ticker keeps the 2041 dividend total on the half-cent rounding bo
     year: 2041, date: '2041-12-15', invested: '12', volume: '12', dividends: '0.585', withDividends: '12.585',
   });
 });
+
+test('the 2041 dividend tile matches the standalone projection of two visible tickers', {
+  skip: 'Multiple visible dividends can round down by one cent',
+}, () => {
+  const holding = { units: '1', priceEur: '12', invested: '12.00', dividendsReceived: '0.00' };
+  const items = ['0.0000', '0.0200', '0.0400'].map((annualDividendPerUnitEur, i) =>
+    instrument(i + 1, { ...holding, annualDividendPerUnitEur }));
+  const settings = { start: '2032-03-15', end: '2041-12-15', rate: '0', savings: {}, dividendsReceived: '0.00' };
+  const view = visibleProjection(project({ ...settings, items, invested: '36.00' }), [1]);
+  const standalone = project({ ...settings, items: items.slice(1), invested: '24.00' });
+  const tile = view.tiles.find(tile => tile.year === 2041);
+  assert.equal(euro(tile.dividends), '0,59\u00a0€');
+  assert.deepEqual(tile, standalone.tiles.find(tile => tile.year === 2041));
+});

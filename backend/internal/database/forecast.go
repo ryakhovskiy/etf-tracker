@@ -66,19 +66,16 @@ type ForecastBasis struct {
 // covers every year the stored events cover, paid and pending alike. Incomplete
 // is true when a held event has no EUR conversion (its total is then missing).
 func ReceivedDividends(snap DividendSnapshot, today string, rates FXRates) (total *big.Rat, incomplete bool) {
-	perItem, incomplete := ReceivedDividendsByItem(snap, today, rates)
-	total = new(big.Rat)
-	for _, v := range perItem {
-		total.Add(total, v)
-	}
+	_, total, incomplete = ReceivedDividendsByItem(snap, today, rates)
 	return total, incomplete
 }
 
 // ReceivedDividendsByItem is ReceivedDividends split by instrument: the same
-// events, the same rules, summed per instrument. An instrument without a
-// counted event is absent from the result.
-func ReceivedDividendsByItem(snap DividendSnapshot, today string, rates FXRates) (perItem map[int64]*big.Rat, incomplete bool) {
+// events, the same rules, summed per instrument, plus the total over all
+// instruments. An instrument without a counted event is absent from perItem.
+func ReceivedDividendsByItem(snap DividendSnapshot, today string, rates FXRates) (perItem map[int64]*big.Rat, total *big.Rat, incomplete bool) {
 	perItem = map[int64]*big.Rat{}
+	total = new(big.Rat)
 	first := yearOf(today) + 1
 	for _, events := range snap.Events {
 		for _, ev := range events {
@@ -103,10 +100,11 @@ func ReceivedDividendsByItem(snap DividendSnapshot, today string, rates FXRates)
 					perItem[e.InstrumentID] = new(big.Rat)
 				}
 				perItem[e.InstrumentID].Add(perItem[e.InstrumentID], v)
+				total.Add(total, v)
 			}
 		}
 	}
-	return perItem, incomplete
+	return perItem, total, incomplete
 }
 
 // AnnualDividendsPerUnit returns, per item, the EUR dividend per unit of the
@@ -167,8 +165,13 @@ func (s *Store) ForecastBasis(ctx context.Context, user string, id int64, today 
 	perf := purchasePerformance(lines)
 	out.Invested = perf.Invested
 	latest := map[int64]TransactionRow{}
+	investedE2 := map[int64]*big.Int{}
 	for _, l := range lines {
 		latest[l.InstrumentID] = l
+		if investedE2[l.InstrumentID] == nil {
+			investedE2[l.InstrumentID] = new(big.Int)
+		}
+		investedE2[l.InstrumentID].Add(investedE2[l.InstrumentID], big.NewInt(l.a))
 	}
 	plan, err := s.SavingPlan(ctx, user, id)
 	if err != nil {
@@ -178,18 +181,7 @@ func (s *Store) ForecastBasis(ctx context.Context, user string, id int64, today 
 	if err != nil {
 		return out, err
 	}
-	receivedByItem, incomplete := ReceivedDividendsByItem(snap, today, rates)
-	received := new(big.Rat)
-	for _, v := range receivedByItem {
-		received.Add(received, v)
-	}
-	investedE2 := map[int64]*big.Int{}
-	for _, l := range lines {
-		if investedE2[l.InstrumentID] == nil {
-			investedE2[l.InstrumentID] = new(big.Int)
-		}
-		investedE2[l.InstrumentID].Add(investedE2[l.InstrumentID], big.NewInt(l.a))
-	}
+	receivedByItem, received, incomplete := ReceivedDividendsByItem(snap, today, rates)
 	annual, annualIncomplete := AnnualDividendsPerUnit(snap, today, rates)
 	out.DividendsReceived, out.DividendsIncomplete = money(received), incomplete || annualIncomplete
 	for _, p := range plan {

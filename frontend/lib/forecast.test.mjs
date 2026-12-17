@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Decimal from 'decimal.js';
 import { addMonths, formatForecastUnits, monthCount, project, visibleProjection } from './forecast.ts';
+import { euro } from './transactions.ts';
 
 const instrument = (instrumentId, overrides = {}) => ({
   instrumentId, ticker: `T${instrumentId}`, name: `Ticker ${instrumentId}`, units: '2.000000',
@@ -212,4 +213,22 @@ test('legacy forecast items with omitted history subtract only their future savi
     visibleProjection(projection, [1]).rows.map(row => [row.total, row.invested, row.dividends]),
     [['0', '67.89', '11.23'], ['0', '67.89', '11.23'], ['0', '67.89', '11.23']],
   );
+});
+
+test('hiding a ticker keeps the 2041 dividend total on the half-cent rounding boundary', () => {
+  const holding = { units: '1', priceEur: '12', invested: '12.00', dividendsReceived: '0.00' };
+  const hidden = instrument(1, { ...holding, annualDividendPerUnitEur: '1.0000' });
+  const visible = instrument(2, { ...holding, annualDividendPerUnitEur: '0.0600' });
+  const settings = { start: '2032-03-15', end: '2041-12-15', rate: '0', savings: {}, dividendsReceived: '0.00' };
+  const view = visibleProjection(project({ ...settings, items: [hidden, visible], invested: '24.00' }), [1]);
+  const standalone = project({ ...settings, items: [visible], invested: '12.00' });
+  const row = view.rows[117];
+  // 117 monthly payments of 0.0600 / 12 give exactly 0.585 EUR.
+  assert.equal(euro(row.dividends), '0,59\u00a0€');
+  assert.equal(row.dividends, '0.585');
+  const tile = view.tiles.find(tile => tile.year === 2041);
+  assert.deepEqual(tile, standalone.tiles.find(tile => tile.year === 2041));
+  assert.deepEqual(tile, {
+    year: 2041, date: '2041-12-15', invested: '12', volume: '12', dividends: '0.585', withDividends: '12.585',
+  });
 });

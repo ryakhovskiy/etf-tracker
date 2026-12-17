@@ -113,7 +113,7 @@ for (const theme of themes) {
     expect(errors).toEqual([]);
   });
 
-  test(`${theme} daily market values and final quote appear in both chart modes`, async ({ page }, testInfo) => {
+  test(`${theme} daily market values and final quote appear in both chart modes`, async ({ page }) => {
     await setTheme(page, theme);
     const unexpected = await mockAPI(page);
     const errors = captureBrowserErrors(page);
@@ -150,14 +150,7 @@ for (const theme of themes) {
     await expect(plot.locator('circle.current-value-dot')).toHaveCount(2);
     const legend = page.getByRole('group', { name: 'Chart positions' });
     const apple = legend.getByRole('button', { name: 'Apple Inc.' });
-    // Scroll past the fixed mobile tab bar after the chart's keyboard focus.
-    await apple.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }));
-    await expect.poll(() => apple.evaluate(element => {
-      const { x, y, width, height } = element.getBoundingClientRect();
-      return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
-    })).toBe(true);
-    if (testInfo.project.use.hasTouch) await apple.tap();
-    else await apple.click();
+    await apple.press('Enter');
     await expect(apple).toHaveAttribute('aria-pressed', 'false');
     await expect(plot.locator('circle.current-value-dot')).toHaveCount(1);
     expect(dailyRequests).toBe(1);

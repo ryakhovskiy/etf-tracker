@@ -2,7 +2,6 @@
 import Link from "next/link";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import Decimal from "decimal.js";
 import { api, APIError } from "../lib/api";
 import { chartTickLabel, type ChartRange } from "../lib/chart-range";
 import { instrumentColor, instrumentSlot } from "../lib/colors";

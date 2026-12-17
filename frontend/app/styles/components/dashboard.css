@@ -126,9 +126,9 @@ html[data-theme^="tech-"] .performance-percent { border-radius: var(--radius-sm)
 .chart-legend i { flex: none; width: 10px; height: 10px; border-radius: 50%; }
 html[data-theme^="tech-"] .chart-legend i { border-radius: 2px; }
 .chart-legend i.current-line { width: 24px; height: 0; border-radius: 0; border-top: 2px dashed var(--text); }
-.chart-legend i.invested-line { width: 24px; height: 0; border-radius: 0; border-top: 3px solid var(--chart-invested); }
+.chart-legend i.invested-line { width: 24px; height: 0; border-radius: 0; border-top: 3px dashed var(--chart-invested); }
 .chart-tooltip i.chart-all-swatch { background: var(--chart-all); }
-.chart-tooltip i.chart-invested-swatch { width: 14px; height: 0; border-radius: 0; border-top: 3px solid var(--chart-invested); vertical-align: middle; }
+.chart-tooltip i.chart-invested-swatch { width: 14px; height: 0; border-radius: 0; border-top: 3px dashed var(--chart-invested); vertical-align: middle; }
 
 /* All | Split switch above the chart. aria-pressed marks the active mode; the focus ring comes from the global :focus-visible rule. */
 .chart-mode { display: inline-flex; gap: 6px; margin-bottom: 12px; }

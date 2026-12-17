@@ -34,6 +34,8 @@ export function holdingsPlotData(performance: Performance, end: number, mode: Ch
 }
 
 const margin = { top: 30, right: 30, bottom: 10, left: 0 };
+// The invested line is dashed so it stays distinct where it runs along the edge of the total area.
+const investedDash = "10 5";
 const tooltipFor = (performance: Performance, domain: ChartRange, dragging: boolean, mode: ChartMode) =>
  <Tooltip active={dragging ? false : undefined} content={({ active, payload, label }) => active && payload?.length && Number(label) >= domain[0] && Number(label) <= domain[1] ? <HoldingsTooltip performance={performance} date={Number(payload[0].payload.sourceDate ?? label)} current={!!payload[0].payload.isCurrent} total={String(payload[0].payload.total)} mode={mode}/> : null}/>;
 const currentLineFor = (performance: Performance, domain: ChartRange) => {
@@ -53,7 +55,7 @@ function AllHoldingsPlot({ performance, domain, dragging }: { performance: Perfo
    {currentLineFor(performance, domain)}
    {current?.chartPoint && <Area dataKey="currentTotal" name="Current value (quotes)" type="linear" stroke="var(--chart-all)" strokeDasharray="6 4" fill="var(--chart-all)" fillOpacity={0.2} isAnimationActive={false} dot={props => props.payload.isCurrent && !props.payload.isBoundary ? <circle className="current-value-dot" key={props.key} cx={props.cx} cy={props.cy} r={4} stroke="var(--chart-all)" fill="var(--surface)"/> : <g key={props.key}/>}/>}
    <Area dataKey="totalValue" name="Total" type="linear" stroke="var(--chart-all)" fill="var(--chart-all)" fillOpacity={0.65} isAnimationActive={false}/>
-   <Line dataKey="invested" name="Invested" type="linear" stroke="var(--chart-invested)" strokeWidth={2.5} dot={false} activeDot={{ r: 4 }} isAnimationActive={false}/>
+   <Line dataKey="invested" name="Invested" type="stepAfter" stroke="var(--chart-invested)" strokeWidth={2.5} strokeDasharray={investedDash} dot={false} activeDot={{ r: 4 }} isAnimationActive={false}/>
   </ComposedChart>;
 }
 
@@ -65,8 +67,8 @@ export function HoldingsPlot({ performance, domain, dragging = false, mode = "sp
    <XAxis minTickGap={32} tickMargin={10} tick={{fontSize:12}} dataKey="date" type="number" scale="time" domain={domain} allowDataOverflow tickFormatter={value => chartTickLabel(value, domain)}/>
    {/* Recharts measures the rendered tick text and reserves its widest width. */}
    <YAxis width="auto" tickFormatter={axisEuro}/>
-   <Tooltip active={dragging ? false : undefined} content={({ active, payload, label }) => active && payload?.length && Number(label) >= domain[0] && Number(label) <= domain[1] ? <HoldingsTooltip performance={performance} date={Number(payload[0].payload.sourceDate ?? label)} current={!!payload[0].payload.isCurrent} total={String(payload[0].payload.total)}/> : null}/>
-   {current?.chartPoint && Date.parse(`${current.asOfTo}T00:00:00Z`) >= domain[0] && Date.parse(`${current.asOfTo}T00:00:00Z`) <= domain[1] && <ReferenceLine x={Date.parse(`${current.asOfTo}T00:00:00Z`)} stroke="var(--text-muted)" strokeDasharray="3 3" label={{ value: "Current", angle: -90, position: "insideTopRight", fill: "var(--text)" }}/>}
+   {tooltipFor(performance, domain, dragging, "split")}
+   {currentLineFor(performance, domain)}
    {current?.chartPoint && performance.series.map(s => <Area key={`current-${s.instrumentId}`} dataKey={`c${s.instrumentId}`} name={s.name} stackId="current" type="linear" stroke={instrumentColor(s.instrumentId)} strokeDasharray="6 4" fill={instrumentColor(s.instrumentId)} fillOpacity={0.2} isAnimationActive={false} dot={props => props.payload.isCurrent && !props.payload.isBoundary ? <circle className="current-value-dot" key={props.key} cx={props.cx} cy={props.cy} r={4} stroke={instrumentColor(s.instrumentId)} fill="var(--surface)"/> : <g key={props.key}/>}/>)}
    {performance.series.map(s => <Area key={s.instrumentId} dataKey={`i${s.instrumentId}`} name={s.name} stackId="holdings" type="linear" stroke={instrumentColor(s.instrumentId)} fill={instrumentColor(s.instrumentId)} fillOpacity={0.65} isAnimationActive={false}/>)}
   </AreaChart>;

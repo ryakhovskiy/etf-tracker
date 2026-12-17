@@ -288,6 +288,15 @@ var errChartNoListing = errors.New("no Yahoo listing")
 // errChartNoListing or ErrYahooNotFound means Yahoo has no data for the title).
 // Only store failures are returned as err.
 func (h *Handler) chartHistory(ctx context.Context, user string, id int64, from, to, today, target string) (stored []database.HistoryPoint, yahooErr, err error) {
+	return h.chartHistoryFor(ctx, user, id, from, to, today, target, false)
+}
+
+// chartHistoryFor is chartHistory. With emptyIsHit, a successful Yahoo request
+// made today for this very listing and an earlier-or-equal start counts as an
+// answer even when it left no stored close: for a range holding only a weekend,
+// no close is the normal result and must not cost a request on every visit.
+// Everywhere else an empty history is never a hit (the ticker chart's rule).
+func (h *Handler) chartHistoryFor(ctx context.Context, user string, id int64, from, to, today, target string, emptyIsHit bool) (stored []database.HistoryPoint, yahooErr, err error) {
 	defer h.chart.lock(id)()
 	ref, err := h.store.InstrumentRef(ctx, id)
 	if err != nil {
@@ -296,8 +305,8 @@ func (h *Handler) chartHistory(ctx context.Context, user string, id int64, from,
 	if stored, err = h.store.History(ctx, id, marketdata.ProviderYahoo, from, to); err != nil {
 		return nil, nil, err
 	}
-	// An empty history is never a hit, whatever was remembered.
-	if chartCovered(stored, from, target) || (len(stored) > 0 && h.chart.fetchedToday(id, today, from, ref.YahooSymbol)) {
+	// An empty history is never a hit, whatever was remembered (unless emptyIsHit).
+	if chartCovered(stored, from, target) || ((len(stored) > 0 || emptyIsHit) && h.chart.fetchedToday(id, today, from, ref.YahooSymbol)) {
 		return stored, nil, nil
 	}
 	symbol, err := h.yahooSymbol(ctx, user, ref)

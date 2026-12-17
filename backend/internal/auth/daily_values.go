@@ -49,15 +49,10 @@ func (h *Handler) dailyValuesOf(ctx context.Context, user string, p database.Hel
 	if from > yesterday {
 		return res
 	}
-	var stored []database.HistoryPoint
-	var yahooErr, err error
-	if hasWeekday(from, addDays(yesterday, 1)) {
-		stored, yahooErr, err = h.chartHistory(ctx, user, p.InstrumentID, from, yesterday, today, target)
-	} else {
-		// Only a weekend lies in between: report any close already stored for it, but
-		// do not ask Yahoo, which would be a request per dashboard visit for nothing.
-		stored, err = h.store.History(ctx, p.InstrumentID, marketdata.ProviderYahoo, from, yesterday)
-	}
+	// A range holding only a weekend normally has no close, and one successful
+	// request today is then the answer; any other range keeps the shared rule.
+	weekendOnly := !hasWeekday(from, addDays(yesterday, 1))
+	stored, yahooErr, err := h.chartHistoryFor(ctx, user, p.InstrumentID, from, yesterday, today, target, weekendOnly)
 	if err != nil {
 		res.err = err
 		return res

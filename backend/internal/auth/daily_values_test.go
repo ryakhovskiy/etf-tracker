@@ -1,0 +1,179 @@
+package auth
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"reflect"
+	"testing"
+	"time"
+
+	"holdings/backend/internal/marketdata"
+)
+
+type dailyValuesFixture struct {
+	Items   []dailyItemFixture `json:"items"`
+	Warning *string            `json:"warning"`
+}
+
+type dailyItemFixture struct {
+	InstrumentID int64        `json:"instrumentId"`
+	From         string       `json:"from"`
+	Points       []dailyPoint `json:"points"`
+}
+
+type dailyPoint struct {
+	Day   string `json:"day"`
+	Value string `json:"value"`
+}
+
+func dailyValuesPath(id int64) string {
+	return fmt.Sprintf("/api/portfolios/%d/daily-values", id)
+}
+
+func readDailyValues(t *testing.T, e *chartEnv, id int64) dailyValuesFixture {
+	t.Helper()
+	w := featureRequest(e.handler, "GET", dailyValuesPath(id), "", e.cookies...)
+	var got dailyValuesFixture
+	if err := json.Unmarshal(w.Body.Bytes(), &got); w.Code != 200 || err != nil {
+		t.Fatalf("GET daily values: %d %s (%v)", w.Code, w.Body, err)
+	}
+	return got
+}
+
+func checkDailyValues(t *testing.T, got dailyValuesFixture, warning string, want ...dailyItemFixture) {
+	t.Helper()
+	if (warning == "" && got.Warning != nil) || (warning != "" && (got.Warning == nil || *got.Warning != warning)) {
+		t.Fatalf("warning: got %+v, want %q", got, warning)
+	}
+	if got.Items == nil || len(got.Items) != len(want) || (len(want) > 0 && !reflect.DeepEqual(got.Items, want)) {
+		t.Fatalf("items: got %+v, want %+v", got.Items, want)
+	}
+}
+
+func TestDailyValuesUseEachPositionsLastPurchaseAndListingCurrency(t *testing.T) {
+	e := chartSetup(t)
+	ctx := t.Context()
+	const user = "google-user-1"
+	if _, err := e.h.store.AddItems(ctx, user, e.pid, []int64{1, 2, 7}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.h.store.SetYahooSymbol(ctx, 7, "ULVR.L", chartNow); err != nil {
+		t.Fatal(err)
+	}
+	// Instrument 2 is included in the portfolio but has no transactions.
+	chartBuy(t, e.h, user, e.pid, 18, "2026-11-18", "0.5", "10.00", "5.00")
+	chartBuy(t, e.h, user, e.pid, 18, "2026-11-23", "0.75", "10.00", "7.50")
+	chartBuy(t, e.h, user, e.pid, 7, "2026-11-24", "1", "10.00", "10.00")
+	chartBuy(t, e.h, user, e.pid, 1, "2026-11-23", "1", "10.00", "10.00")
+	second := chartPortfolio(t, e.h, user, "Other purchases", []int64{18})
+	chartBuy(t, e.h, user, second, 18, chartToday, "2", "10.00", "20.00")
+	e.y.series["VHYD.L"] = chartSeries{"USD", []marketdata.YahooPoint{
+		{Day: "2026-11-23", Close: "99.0000"},
+		{Day: "2026-11-24", Close: "10.0000"},
+		{Day: chartTarget, Close: "10.0000"},
+		{Day: chartToday, Close: "99.0000"},
+	}}
+	e.y.series["ULVR.L"] = chartSeries{"GBp", []marketdata.YahooPoint{{Day: chartTarget, Close: "100.0000"}}}
+	e.seedHistory(t, 1, "EUR", []marketdata.YahooPoint{
+		{Day: "2026-11-22", Close: "90.0000"},
+		{Day: "2026-11-23", Close: "99.0000"},
+		{Day: "2026-11-24", Close: "1.0049"},
+		{Day: chartTarget, Close: "1.0050"},
+		{Day: chartToday, Close: "99.0000"},
+	}, chartNow)
+
+	want := []dailyItemFixture{
+		{1, "2026-11-23", []dailyPoint{{"2026-11-24", "1.00"}, {chartTarget, "1.01"}}},
+		{7, "2026-11-24", []dailyPoint{{chartTarget, "1.13"}}},                            // 100p × 1.125 GBP/EUR ÷ 100 = €1.125
+		{18, "2026-11-23", []dailyPoint{{"2026-11-24", "11.55"}, {chartTarget, "11.56"}}}, // 1.25 units × $10 × each day's FX rate
+	}
+	checkDailyValues(t, readDailyValues(t, e, e.pid), "", want...)
+	checkDailyValues(t, readDailyValues(t, e, e.pid), "", want...)
+	checkDailyValues(t, readDailyValues(t, e, second), "", dailyItemFixture{18, chartToday, []dailyPoint{}})
+	if got := e.y.calls(); got != 2 {
+		t.Fatalf("Yahoo chart calls = %d, want one per instrument with missing history", got)
+	}
+}
+
+func TestDailyValuesMissingFXDayKeepsConvertibleCloses(t *testing.T) {
+	e := chartSetup(t)
+	chartBuy(t, e.h, "google-user-1", e.pid, 18, "2026-11-23", "2", "10.00", "20.00")
+	e.seedHistory(t, 18, "USD", []marketdata.YahooPoint{{Day: "2026-11-24", Close: "10.0000"}, {Day: chartTarget, Close: "10.0000"}}, chartNow)
+	e.fx.missing = true
+	if err := e.h.store.SaveFX(t.Context(), []marketdata.FXRate{{Date: chartTarget, Base: "USD", Quote: "EUR", Rate: 92500000}}, e.h.fx.ProviderKey, chartNow); err != nil {
+		t.Fatal(err)
+	}
+	checkDailyValues(t, readDailyValues(t, e, e.pid), "FX_UNAVAILABLE", dailyItemFixture{18, "2026-11-23", []dailyPoint{{chartTarget, "18.50"}}})
+	if got := e.y.calls(); got != 0 {
+		t.Fatalf("Yahoo chart calls = %d for stored closes", got)
+	}
+}
+
+type brokenDailyValuesFXStore struct {
+	marketdata.FXStore
+}
+
+func (brokenDailyValuesFXStore) FXCoverage(context.Context, string, string) (string, time.Time, error) {
+	return "", time.Time{}, errors.New("test FX store failure")
+}
+
+func TestDailyValuesFXStoreFailureReturnsAnError(t *testing.T) {
+	e := chartSetup(t)
+	e.h.fx.Store = brokenDailyValuesFXStore{e.h.fx.Store}
+	chartBuy(t, e.h, "google-user-1", e.pid, 18, "2026-11-24", "2", "10.00", "20.00")
+	e.seedHistory(t, 18, "USD", []marketdata.YahooPoint{{Day: chartTarget, Close: "10.0000"}}, chartNow)
+	w := featureRequest(e.handler, "GET", dailyValuesPath(e.pid), "", e.cookies...)
+	if got := errorCode(t, w.Body.Bytes()); w.Code != 500 || got != "INTERNAL_ERROR" {
+		t.Fatalf("FX store failure: got HTTP %d %s, want HTTP 500 INTERNAL_ERROR", w.Code, w.Body)
+	}
+}
+
+func TestDailyValuesYahooFailureRetainsStoredHistory(t *testing.T) {
+	e := chartSetup(t)
+	chartBuy(t, e.h, "google-user-1", e.pid, 18, "2026-11-23", "2", "10.00", "20.00")
+	e.seedHistory(t, 18, "EUR", []marketdata.YahooPoint{{Day: "2026-11-24", Close: "10.0050"}}, chartNow)
+	e.y.fail = http.StatusTooManyRequests
+	checkDailyValues(t, readDailyValues(t, e, e.pid), "YAHOO_LIMIT_REACHED", dailyItemFixture{18, "2026-11-23", []dailyPoint{{"2026-11-24", "20.01"}}})
+	if got := e.y.calls(); got != 1 {
+		t.Fatalf("Yahoo chart calls = %d, want one for incomplete stored history", got)
+	}
+}
+
+func TestDailyValuesEmptyNoListingAndOwnerScope(t *testing.T) {
+	e := chartSetup(t)
+	const user = "google-user-1"
+	checkDailyValues(t, readDailyValues(t, e, e.pid), "")
+	unlisted, err := e.h.store.SaveOnlineInstrument(t.Context(), marketdata.Result{
+		FIGI: "BBG000000001", ExchCode: "GR", Ticker: "UNLISTED", Name: "Unlisted test stock", Type: "STOCK", Currency: "EUR",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.h.store.AddItems(t.Context(), user, e.pid, []int64{unlisted.ID}); err != nil {
+		t.Fatal(err)
+	}
+	chartBuy(t, e.h, user, e.pid, unlisted.ID, "2026-11-23", "1", "10.00", "10.00")
+	checkDailyValues(t, readDailyValues(t, e, e.pid), "YAHOO_UNAVAILABLE", dailyItemFixture{unlisted.ID, "2026-11-23", []dailyPoint{}})
+	other := loginAs(t, e.h, e.handler, "other")
+	for _, tc := range []struct {
+		cookies []*http.Cookie
+		id      int64
+		status  int
+		code    string
+	}{
+		{nil, e.pid, 401, "UNAUTHORIZED"},
+		{other, e.pid, 404, "NOT_FOUND"},
+		{e.cookies, 9999, 404, "NOT_FOUND"},
+	} {
+		w := featureRequest(e.handler, "GET", dailyValuesPath(tc.id), "", tc.cookies...)
+		if got := errorCode(t, w.Body.Bytes()); w.Code != tc.status || got != tc.code {
+			t.Fatalf("GET daily values: got %d %s, want %d %s", w.Code, got, tc.status, tc.code)
+		}
+	}
+	if got := e.y.calls(); got != 0 {
+		t.Fatalf("Yahoo chart calls = %d for an empty, unlisted or inaccessible portfolio", got)
+	}
+}

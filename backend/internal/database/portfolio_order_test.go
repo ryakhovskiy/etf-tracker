@@ -1,6 +1,7 @@
 package database
 
 import (
+	"errors"
 	"slices"
 	"testing"
 )
@@ -30,7 +31,7 @@ func TestPortfolioPositionMigration(t *testing.T) {
 		if _, err := s.db.ExecContext(ctx, "UPDATE portfolios SET position=-1 WHERE id=1"); err == nil {
 			t.Fatal("negative position accepted")
 		}
-		if err := s.ReorderPortfolios(ctx, "alice", []int64{1, 4, 3}); err != nil {
+		if _, err := s.ReorderPortfolios(ctx, "alice", []int64{1, 4, 3}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := provider.DownTo(ctx, 21); err != nil {
@@ -63,9 +64,22 @@ func TestPortfolioPositionsAfterCreateRenameAndDelete(t *testing.T) {
 	second := save("alice", 0, "Mike")
 	third := save("alice", 0, "Bravo")
 	requirePortfolioPositions(t, s, "alice", []portfolioPosition{{first, 0}, {second, 1}, {third, 2}})
-	if err := s.ReorderPortfolios(ctx, "alice", []int64{third, second, first}); err != nil {
+	reordered, err := s.ReorderPortfolios(ctx, "alice", []int64{third, second, first})
+	if err != nil {
 		t.Fatal(err)
 	}
+	var ids []int64
+	for _, p := range reordered {
+		ids = append(ids, p.ID)
+	}
+	if want := []int64{third, second, first}; !slices.Equal(ids, want) {
+		t.Fatalf("reorder returned %v, want %v", ids, want)
+	}
+	rejected, err := s.ReorderPortfolios(ctx, "alice", []int64{second, third, other})
+	if !errors.Is(err, ErrPortfoliosStale) || rejected != nil {
+		t.Fatalf("stale reorder returned %v, %v", rejected, err)
+	}
+	requirePortfolioPositions(t, s, "alice", []portfolioPosition{{third, 0}, {second, 1}, {first, 2}})
 	save("alice", first, "Aardvark")
 	requirePortfolioPositions(t, s, "alice", []portfolioPosition{{third, 0}, {second, 1}, {first, 2}})
 	if err := s.DeletePortfolio(ctx, "alice", second); err != nil {

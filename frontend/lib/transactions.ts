@@ -61,6 +61,8 @@ export function rowProblem(row: PlanRow): string {
 export function total(rows: PlanRow[]) { return rows.reduce((sum,row) => {try{return sum.add(decimal(row.amount,2,true));}catch{return sum;}},new Decimal(0)).toFixed(2); }
 export function hasPrice(raw: string) { try { return decimal(raw,4,true).gt(0); } catch { return false; } }
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** A real calendar day (YYYY-MM-DD): "2026-11-31" is rejected, not rolled over to December 1. */
+const isDay = (value: string) => DAY.test(value) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
 const MONEY = /^-?\d+(?:\.\d+)?$/;
 /** The daily-values response, or null when it is missing or malformed (the chart then draws as without it). */
 export function parseDailyValues(raw: unknown): DailyValues | null {
@@ -69,10 +71,10 @@ export function parseDailyValues(raw: unknown): DailyValues | null {
  if (!Array.isArray(items) || (warning !== undefined && typeof warning !== "string")) return null;
  const parsed: DailyItem[] = [];
  for (const item of items as Record<string, unknown>[]) {
-  if (typeof item !== "object" || item === null || !Number.isInteger(item.instrumentId) || typeof item.from !== "string" || !DAY.test(item.from) || !Array.isArray(item.points)) return null;
+  if (typeof item !== "object" || item === null || !Number.isInteger(item.instrumentId) || typeof item.from !== "string" || !isDay(item.from) || !Array.isArray(item.points)) return null;
   const points: DailyPoint[] = [];
   for (const point of item.points as Record<string, unknown>[]) {
-   if (typeof point !== "object" || point === null || typeof point.day !== "string" || !DAY.test(point.day) || typeof point.value !== "string" || !MONEY.test(point.value)) return null;
+   if (typeof point !== "object" || point === null || typeof point.day !== "string" || !isDay(point.day) || typeof point.value !== "string" || !MONEY.test(point.value)) return null;
    points.push({ day: point.day, value: point.value });
   }
   parsed.push({ instrumentId: item.instrumentId as number, from: item.from, points: points.sort((a, b) => a.day < b.day ? -1 : a.day > b.day ? 1 : 0) });
@@ -86,9 +88,11 @@ export function parseDailyValues(raw: unknown): DailyValues | null {
  * selection needs no new request. A position without a close on a drawn day carries its last close after
  * its last purchase, or, before its first close, its purchase-price value on the last purchase date.
  */
-export function dailySegment(performance: Performance, daily: DailyValues | null | undefined) {
+export function dailySegment(performance: Performance, rawDaily: DailyValues | null | undefined) {
  const current = performance.current;
  const last = performance.dates.at(-1);
+ // Anything malformed counts as no daily data, so the chart is exactly the quote-only one.
+ const daily = parseDailyValues(rawDaily);
  if (!daily || !current?.chartPoint || !last || performance.series.length === 0) return [];
  const end = current.asOfTo;
  const lines = performance.series.map(s => {

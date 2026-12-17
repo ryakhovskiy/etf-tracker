@@ -282,6 +282,13 @@ test('a saved forecast length controls the live chart, milestones and paginated 
   assert.ok(monthly.getByText('Page 1 of 1'));
   assert.equal(next.disabled, true);
   assert.equal(lastRowDate(), '15.12.2031');
+
+  edit(horizonLabel, '60');
+  assert.ok(monthly.getByText('Page 1 of 3'));
+  assert.equal(monthly.getByRole('button', { name: 'Previous', exact: true }).disabled, true);
+  assert.equal(next.disabled, false);
+
+  edit(horizonLabel, '05');
   assert.equal(status.dataset.state, 'unsaved');
   assert.equal(text(status), 'Unsaved changes');
   assert.equal(save.disabled, false);

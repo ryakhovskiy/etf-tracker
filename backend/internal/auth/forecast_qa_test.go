@@ -185,6 +185,20 @@ func TestForecastQASettingsValidationAndAtomicReplacement(t *testing.T) {
 		}
 	})
 
+	t.Run("integer horizon overflow is a field error and preserves settings", func(t *testing.T) {
+		for _, raw := range []string{"9223372036854775808", "-9223372036854775809"} {
+			t.Run(raw, func(t *testing.T) {
+				body := fmt.Sprintf(`{"scenario":"NORMAL","rates":{"OPTIMISTIC":"7","REALISTIC":"10","NORMAL":"2","PESSIMISTIC":"-3"},"savings":[{"instrumentId":2,"amount":"70"}],"horizonYears":%s}`, raw)
+				out := forecastQAJSON[forecastQAError](t, request("PUT", body), http.StatusBadRequest)
+				if out.Error.Code != "INVALID_FORECAST_SETTINGS" ||
+					out.Error.Fields["horizonYears"] != "Enter a whole number of years from 5 to 60." {
+					t.Errorf("want an out-of-range horizon field error, got %+v", out)
+				}
+				assertSettings(t, request("GET", ""), saved)
+			})
+		}
+	})
+
 	t.Run("savings list is required", func(t *testing.T) {
 		for _, bad := range []string{
 			`{"scenario":"REALISTIC","rates":{"OPTIMISTIC":"7","REALISTIC":"5","NORMAL":"2","PESSIMISTIC":"-3"}}`,

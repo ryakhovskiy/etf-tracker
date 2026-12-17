@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"math/big"
 	"regexp"
 	"strconv"
@@ -250,17 +249,27 @@ type ForecastSettings struct {
 	HorizonYears *int `json:"horizonYears"`
 }
 
-var horizonPattern = regexp.MustCompile(`^-?[0-9]+$`)
+// horizonInput decodes horizonYears: a JSON integer only. One too large for int
+// is not a malformed body but a saturated, out-of-range value that
+// parseForecastSettings reports as a field error.
+type horizonInput int
+
+func (h *horizonInput) UnmarshalJSON(b []byte) error {
+	n, err := strconv.ParseInt(string(b), 10, strconv.IntSize)
+	if err != nil && !errors.Is(err, strconv.ErrRange) {
+		return fmt.Errorf("horizonYears must be a whole number")
+	}
+	*h = horizonInput(n)
+	return nil
+}
 
 // UnmarshalJSON decodes a settings body strictly (unknown keys are errors, as
-// with the API's body decoder). horizonYears must be a JSON integer, or absent
-// or null; an integer too large for int is not a malformed body but an
-// out-of-range value, which parseForecastSettings reports as a field error.
+// with the API's body decoder) and reads horizonYears through horizonInput.
 func (s *ForecastSettings) UnmarshalJSON(b []byte) error {
 	type plain ForecastSettings
 	aux := struct {
 		plain
-		HorizonYears json.RawMessage `json:"horizonYears"`
+		HorizonYears *horizonInput `json:"horizonYears"` // nil: omitted or null
 	}{}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
@@ -269,24 +278,10 @@ func (s *ForecastSettings) UnmarshalJSON(b []byte) error {
 	}
 	*s = ForecastSettings(aux.plain)
 	s.HorizonYears = nil
-	raw := string(bytes.TrimSpace(aux.HorizonYears))
-	if raw == "" || raw == "null" {
-		return nil
+	if aux.HorizonYears != nil {
+		n := int(*aux.HorizonYears)
+		s.HorizonYears = &n
 	}
-	if !horizonPattern.MatchString(raw) {
-		return fmt.Errorf("horizonYears must be a whole number")
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil {
-		if !errors.Is(err, strconv.ErrRange) {
-			return err
-		}
-		n = math.MaxInt
-		if raw[0] == '-' {
-			n = math.MinInt
-		}
-	}
-	s.HorizonYears = &n
 	return nil
 }
 

@@ -31,7 +31,7 @@ export function Dashboard({id}:{id:string}){
  const transactionVersion=useRef(0);
  const [performance,setPerformance]=useState<Performance|null>(null);const [items,setItems]=useState<number|null>(null);const [transactions,setTransactions]=useState<TransactionPage|null>(null);
  const selection=useInstrumentSelection(id,performance);
- const dailyValues=useDailyValues(id,performance);
+ const dailyValues=useDailyValues(id,performance,activeTab==="dashboard");
  const {filterIds,selected,allShown}=selection;
  const noneSelected=filterIds==="";
  // The page belongs to the selection it was chosen under. Every selection change, including a revert, starts at page 1 for good:

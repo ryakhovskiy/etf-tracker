@@ -142,6 +142,55 @@ func TestDailyValuesYahooFailureRetainsStoredHistory(t *testing.T) {
 	}
 }
 
+func TestDailyValuesWeekendOnlyRangeUsesStoredClosesWithoutYahoo(t *testing.T) {
+	e := chartSetup(t)
+	monday := time.Date(2026, 11, 23, 10, 0, 0, 0, marketdata.Berlin())
+	e.h.clock = func() time.Time { return monday }
+	e.h.fx.Now = e.h.clock
+	chartBuy(t, e.h, "google-user-1", e.pid, 18, "2026-11-21", "2", "10.00", "20.00")
+	checkDailyValues(t, readDailyValues(t, e, e.pid), "", dailyItemFixture{18, "2026-11-21", []dailyPoint{}})
+	e.seedHistory(t, 18, "EUR", []marketdata.YahooPoint{
+		{Day: "2026-11-21", Close: "99.0000"},
+		{Day: "2026-11-22", Close: "10.0050"},
+		{Day: "2026-11-23", Close: "99.0000"},
+	}, monday)
+	checkDailyValues(t, readDailyValues(t, e, e.pid), "", dailyItemFixture{18, "2026-11-21", []dailyPoint{{"2026-11-22", "20.01"}}})
+	if got := e.y.calls(); got != 0 {
+		t.Fatalf("Yahoo chart calls = %d for a weekend-only range", got)
+	}
+}
+
+func TestDailyValuesSymbolCacheWriteFailureIsAnAPIError(t *testing.T) {
+	e := chartSetup(t)
+	ctx := t.Context()
+	const user = "google-user-1"
+	// Yahoo resolves SAP's ISIN to SAP.DE. Give that symbol to a different
+	// instrument so saving the resolved symbol trips the SQLite uniqueness constraint.
+	if err := e.h.store.SetYahooSymbol(ctx, 2, "SAP.DE", chartNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.h.store.AddItems(ctx, user, e.pid, []int64{7}); err != nil {
+		t.Fatal(err)
+	}
+	chartBuy(t, e.h, user, e.pid, 7, "2026-11-23", "2", "10.00", "20.00")
+	if err := e.h.store.SaveHistory(ctx, 7, "SAP.DE", "EUR", marketdata.ProviderYahoo,
+		[]marketdata.YahooPoint{{Day: "2026-11-24", Close: "10.0050"}}, chartNow); err != nil {
+		t.Fatal(err)
+	}
+
+	w := featureRequest(e.handler, "GET", dailyValuesPath(e.pid), "", e.cookies...)
+	if got := errorCode(t, w.Body.Bytes()); w.Code != 500 || got != "INTERNAL_ERROR" {
+		t.Fatalf("symbol cache write failure: got HTTP %d %s, want HTTP 500 INTERNAL_ERROR", w.Code, w.Body)
+	}
+	ticker, _ := e.get(t, 7, http.StatusOK)
+	if want := []chartPointJSON{{Day: "2026-11-24", CloseEur: "10.0050"}}; ticker.Warning != "YAHOO_UNAVAILABLE" || !reflect.DeepEqual(ticker.Points, want) {
+		t.Fatalf("ticker chart: warning %q, points %+v; want YAHOO_UNAVAILABLE and %+v", ticker.Warning, ticker.Points, want)
+	}
+	if got := e.y.calls(); got != 0 {
+		t.Fatalf("Yahoo chart calls = %d after the symbol-cache write failed", got)
+	}
+}
+
 func TestDailyValuesEmptyNoListingAndOwnerScope(t *testing.T) {
 	e := chartSetup(t)
 	const user = "google-user-1"

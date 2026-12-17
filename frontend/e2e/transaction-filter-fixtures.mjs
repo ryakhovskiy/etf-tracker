@@ -55,7 +55,7 @@ export function filterPerformance(positions, lines, url) {
     ...position, values: [sum(lines.filter(line => line.instrumentId === position.instrumentId).map(line => line.amount)).toFixed(2)],
   }));
   if (!series.length) return {
-    dates: [], series: [], totals: [], invested: '0.00',
+    dates: [], series: [], totals: [], investedTotals: [], invested: '0.00',
     atPurchase: { value: '0.00', performance: '0.00', performancePct: null }, current: null,
   };
   const invested = sum(series.map(position => position.values[0])).toFixed(2);
@@ -69,7 +69,7 @@ export function filterPerformance(positions, lines, url) {
   const value = sum(items.map(item => item.value)).toFixed(2);
   const change = new Decimal(value).sub(invested).toFixed(2);
   return {
-    dates: ['2026-09-09'], series, totals: [invested], invested,
+    dates: ['2026-09-09'], series, totals: [invested], investedTotals: [invested], invested,
     atPurchase: { value: invested, performance: '0.00', performancePct: '0.00' },
     current: { value, performance: change, performancePct: pct(change, invested),
       asOfFrom: '2026-11-12', asOfTo: '2026-11-12', lastFetchedAt: '2026-11-12T15:00:00Z',

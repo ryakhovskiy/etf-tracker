@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { mockAPI, themes } from './fixtures.mjs';
-import { assertNoOverflow, captureBrowserErrors, ready, screens } from './helpers.mjs';
+import { assertDashboardChartModes, assertNoOverflow, captureBrowserErrors, ready, screens } from './helpers.mjs';
 
 // Compact acceptance-boundary coverage for the densest populated screens.
 for (const theme of themes) {
@@ -15,6 +15,7 @@ for (const theme of themes) {
       await page.screenshot({ path: testInfo.outputPath(`${theme}-${screen.name}-360.png`), fullPage: true, animations: 'disabled' });
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
       await assertNoOverflow(page, `${theme}/${screen.name}/360px`);
+      if (screen.name === 'dashboard') await assertDashboardChartModes(page, `${theme}/${screen.name}/360px`);
       expect(unexpected).toEqual([]);
       expect(errors).toEqual([]);
     });

@@ -18,7 +18,7 @@ const series = [
   { instrumentId: 9, ticker: 'MSFT', name: 'Microsoft Corporation', values: ['10.00'] },
 ];
 const performance = ids => ({ dates: ['2026-01-01'], series: series.filter(item => ids === null || ids.includes(item.instrumentId)),
-  totals: ['140.00'], invested: '140.00', atPurchase: { value: '140.00', performance: '0.00', performancePct: '0.00' }, current: null });
+  totals: ['140.00'], investedTotals: ['140.00'], invested: '140.00', atPurchase: { value: '140.00', performance: '0.00', performancePct: '0.00' }, current: null });
 const lines = [
   ...Array.from({ length: 12 }, (_, index) => ({ id: index + 10, transactionId: index + 10, instrumentId: 7, ticker: 'ZZZ', name: 'Zeta Holdings' })),
   { id: 2, transactionId: 2, instrumentId: 2, ticker: 'AAPL', name: 'Apple Inc.' },

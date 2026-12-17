@@ -48,6 +48,9 @@ export const rules = [
   ["--focus-ring", surfaces, 3, "focus ring"],
   ["--chart-axis", ["--surface", "--surface-raised"], 4.5, "axis labels"],
   ...series.map((s) => [s, ["--surface", "--surface-raised"], 3, "chart series"]),
+  ...["--chart-all", "--chart-invested"].map((s) => [s, ["--surface", "--surface-raised"], 3, "dashboard All-mode area and invested line"]),
+  // Where purchase value equals the invested amount the two strokes coincide: they must still tell apart (the line is also dashed).
+  ["--chart-invested", ["--chart-all"], 3, "invested line over the All-mode area"],
   ...["a", "b", "c", "d", "e"].map((s) => [`--div-ex-${s}`, ["--surface"], 3, "ex-date shade (full opacity)"]),
 ];
 

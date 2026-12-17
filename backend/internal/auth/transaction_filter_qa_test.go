@@ -2,8 +2,42 @@ package auth
 
 import (
 	"encoding/json"
+	"fmt"
+	"slices"
 	"testing"
 )
+
+func TestPerformanceEndpointInvestedTotalsJSON(t *testing.T) {
+	f, _, _ := newFilterPortfolio(t)
+	var emptyPortfolio struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal(f.handlerRequest("POST", "/api/portfolios", `{"name":"Empty"}`, 201).Body.Bytes(), &emptyPortfolio); err != nil {
+		t.Fatal(err)
+	}
+	check := func(path string, dates, investedTotals []string, invested string) {
+		t.Helper()
+		body := f.handlerRequest("GET", path, "", 200).Body.Bytes()
+		var got struct {
+			Dates          []string `json:"dates"`
+			InvestedTotals []string `json:"investedTotals"`
+			Invested       string   `json:"invested"`
+		}
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Fatalf("%s: %v: %s", path, err, body)
+		}
+		if got.InvestedTotals == nil || !slices.Equal(got.InvestedTotals, investedTotals) || !slices.Equal(got.Dates, dates) || got.Invested != invested {
+			t.Fatalf("%s: want dates %v, investedTotals %#v, invested %s; got %s", path, dates, investedTotals, invested, body)
+		}
+	}
+	path := f.path + "/performance"
+	check(path, []string{"2025-01-01", "2025-01-02"}, []string{"90.00", "100.00"}, "100.00")
+	check(path+"?instrumentIds=1", []string{"2025-01-01", "2025-01-02"}, []string{"20.00", "30.00"}, "30.00")
+	check(path+"?instrumentIds=2,3", []string{"2025-01-01"}, []string{"70.00"}, "70.00")
+	check(path+"?instrumentIds=", []string{}, []string{}, "0.00")
+	check(path+"?instrumentIds=99", []string{}, []string{}, "0.00")
+	check(fmt.Sprintf("/api/portfolios/%d/performance", emptyPortfolio.ID), []string{}, []string{}, "0.00")
+}
 
 func TestQAInstrumentFilterIntegerBoundariesAndStructuredErrors(t *testing.T) {
 	f, _, handler := newFilterPortfolio(t)

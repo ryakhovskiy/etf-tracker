@@ -151,14 +151,17 @@ type PerformanceSeries struct {
 	Values       []string `json:"values"`
 }
 type Performance struct {
-	Dates      []string            `json:"dates"`
-	Series     []PerformanceSeries `json:"series"`
-	Totals     []string            `json:"totals"`
-	Invested   string              `json:"invested"`
-	AtPurchase Valuation           `json:"atPurchase"`
-	Current    *CurrentValuation   `json:"current"`
-	held       map[int64]*big.Int
-	heldValues map[int64]*big.Rat
+	Dates  []string            `json:"dates"`
+	Series []PerformanceSeries `json:"series"`
+	Totals []string            `json:"totals"`
+	// InvestedTotals is the cumulative EUR invested after each date; it has
+	// the same length and order as Dates, and its last entry equals Invested.
+	InvestedTotals []string          `json:"investedTotals"`
+	Invested       string            `json:"invested"`
+	AtPurchase     Valuation         `json:"atPurchase"`
+	Current        *CurrentValuation `json:"current"`
+	held           map[int64]*big.Int
+	heldValues     map[int64]*big.Rat
 }
 
 func (s *Store) Performance(ctx context.Context, user string, id int64) (Performance, error) {
@@ -189,7 +192,7 @@ func filterLinesByInstruments(lines []TransactionRow, instrumentIDs []int64) []T
 // Filter the user-scoped transaction history before any valuation or rounding.
 func (s *Store) PerformanceForInstruments(ctx context.Context, user string, id int64, instrumentIDs []int64) (Performance, error) {
 	lines, err := s.transactionRows(ctx, user, id)
-	result := Performance{Dates: []string{}, Series: []PerformanceSeries{}, Totals: []string{}, Invested: "0.00"}
+	result := Performance{Dates: []string{}, Series: []PerformanceSeries{}, Totals: []string{}, InvestedTotals: []string{}, Invested: "0.00"}
 	if err != nil {
 		return result, err
 	}
@@ -200,7 +203,7 @@ func (s *Store) PerformanceForInstruments(ctx context.Context, user string, id i
 }
 
 func purchasePerformance(lines []TransactionRow) Performance {
-	result := Performance{Dates: []string{}, Series: []PerformanceSeries{}, Totals: []string{}, Invested: "0.00"}
+	result := Performance{Dates: []string{}, Series: []PerformanceSeries{}, Totals: []string{}, InvestedTotals: []string{}, Invested: "0.00"}
 	indices := map[int64]int{}
 	held := map[int64]*big.Int{}
 	prices := map[int64]*big.Rat{}
@@ -244,6 +247,7 @@ func purchasePerformance(lines []TransactionRow) Performance {
 			total.Add(total, value)
 		}
 		result.Totals = append(result.Totals, money(total))
+		result.InvestedTotals = append(result.InvestedTotals, money(new(big.Rat).SetFrac(invested, big.NewInt(100))))
 		lastValue.Set(total)
 		start = end
 	}

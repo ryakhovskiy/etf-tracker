@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { mockAPI, themes } from './fixtures.mjs';
-import { assertNoOverflow, captureBrowserErrors, ready, screens } from './helpers.mjs';
+import { assertDashboardChartModes, assertNoOverflow, captureBrowserErrors, ready, screens } from './helpers.mjs';
 
 for (const theme of themes) {
   test.describe(theme, () => {
@@ -22,6 +22,7 @@ for (const theme of themes) {
         await expect(themePicker.getByRole('radio')).toHaveCount(6);
         await page.keyboard.press('Escape');
         await assertNoOverflow(page, `${theme}/${screen.name}`);
+        if (screen.name === 'dashboard') await assertDashboardChartModes(page, `${theme}/${screen.name}`);
         expect(unexpected, 'Every API/auth request must have an explicit fixture').toEqual([]);
         expect(pageErrors, 'The populated page must not throw browser errors').toEqual([]);
       });

@@ -17,7 +17,7 @@ export const performance = {
     { instrumentId: 1, name: instruments[0].name, values: ['100.00', '105.00', '110.00'] },
     { instrumentId: 2, name: instruments[1].name, values: ['100.00', '95.00', '90.00'] },
   ],
-  totals: ['200.00', '200.00', '200.00'], invested: '200.00',
+  totals: ['200.00', '200.00', '200.00'], investedTotals: ['120.00', '160.00', '200.00'], invested: '200.00',
   atPurchase: { value: '200.00', performance: '0.00', performancePct: '0.00' },
   current: {
     value: '210.00', performance: '10.00', performancePct: '5.00',
@@ -46,10 +46,10 @@ function selectedPerformance(url) {
   const ids = new Set(url.searchParams.get('instrumentIds').split(',').filter(Boolean).map(Number));
   const series = performance.series.filter(item => ids.has(item.instrumentId));
   if (series.length === performance.series.length) return performance;
-  if (!series.length) return { ...performance, dates: [], series: [], totals: [], invested: '0.00', atPurchase: { value: '0.00', performance: '0.00', performancePct: null }, current: null };
+  if (!series.length) return { ...performance, dates: [], series: [], totals: [], investedTotals: [], invested: '0.00', atPurchase: { value: '0.00', performance: '0.00', performancePct: null }, current: null };
   const positive = series[0].instrumentId === 1;
   return {
-    ...performance, series, totals: series[0].values, invested: '100.00',
+    ...performance, series, totals: series[0].values, investedTotals: ['60.00', '80.00', '100.00'], invested: '100.00',
     atPurchase: { value: positive ? '110.00' : '90.00', performance: positive ? '10.00' : '-10.00', performancePct: positive ? '10.00' : '-10.00' },
     current: {
       ...performance.current, value: positive ? '120.00' : '90.00', performance: positive ? '20.00' : '-10.00', performancePct: positive ? '20.00' : '-10.00',

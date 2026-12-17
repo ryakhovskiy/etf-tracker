@@ -7,7 +7,7 @@ export type Valuation = { value: string; performance: string; performancePct: st
 export type CurrentItem = { instrumentId: number; units: string; priceEur: string; value: string; source: "QUOTE" | "PURCHASE"; reason?: "NO_SYMBOL" | "NO_QUOTE" | "PURCHASE_NEWER"; quoteDate?: string; fxRate: string | null; fxRateDate: string | null };
 export type CurrentValuation = Valuation & { asOfFrom: string; asOfTo: string; lastFetchedAt: string; partial: boolean; chartPoint: boolean; items: CurrentItem[] };
 export type PerformanceSeries = { instrumentId: number; ticker: string; name: string; values: string[] };
-export type Performance = { atPurchase: Valuation; current: CurrentValuation | null; dates: string[]; series: PerformanceSeries[]; totals: string[]; invested: string };
+export type Performance = { atPurchase: Valuation; current: CurrentValuation | null; dates: string[]; series: PerformanceSeries[]; totals: string[]; invested: string; investedTotals: string[] };
 export type TransactionChange = { change: string; changePct: string | null };
 export type TransactionLinePerformance = TransactionChange & { currentPrice: string; quoteDate: string; priceChange: string; priceChangePct: string | null };
 export type TransactionGroupPerformance = Partial<TransactionChange> & { pricedLines: number; totalLines: number; allLines: number };
@@ -56,18 +56,25 @@ export function rowProblem(row: PlanRow): string {
 }
 export function total(rows: PlanRow[]) { return rows.reduce((sum,row) => {try{return sum.add(decimal(row.amount,2,true));}catch{return sum;}},new Decimal(0)).toFixed(2); }
 export function hasPrice(raw: string) { try { return decimal(raw,4,true).gt(0); } catch { return false; } }
-export function chartData(performance: Performance) {
+export type ChartDataOptions = {
+ /** "All" mode only: also plot the portfolio total (`totalValue`, `currentTotal`) and the cumulative invested line (`invested`). Split mode never reads `investedTotals`. */
+ all?: boolean;
+};
+export function chartData(performance: Performance, { all = false }: ChartDataOptions = {}) {
  // Recharts needs numeric SVG coordinates; all arithmetic and displayed values retain decimal strings.
  const current = performance.current;
  const extra = !!current?.chartPoint;
  const points: Record<string, string | number | boolean | null>[] = performance.dates.map((date,i) => Object.fromEntries([
   ["date",Date.parse(`${date}T00:00:00Z`)], ["isCurrent", false],
   ...performance.series.flatMap(s => [[`i${s.instrumentId}`,new Decimal(s.values[i] ?? "0").toNumber()], [`c${s.instrumentId}`,extra && i === performance.dates.length-1 ? new Decimal(s.values[i] ?? "0").toNumber() : null]]),
-  ["total",performance.totals[i]]
+  ["total",performance.totals[i]],
+  ...(all ? [["totalValue", new Decimal(performance.totals[i] ?? "0").toNumber()], ["currentTotal", extra && i === performance.dates.length-1 ? new Decimal(performance.totals[i] ?? "0").toNumber() : null], ["invested", new Decimal(performance.investedTotals[i] ?? "0").toNumber()]] : [])
  ]));
  if (extra && current) points.push(Object.fromEntries([
   ["date", Date.parse(`${current.asOfTo}T00:00:00Z`)], ["isCurrent", true], ["total", current.value],
-  ...performance.series.flatMap(s => [[`i${s.instrumentId}`, null], [`c${s.instrumentId}`, new Decimal(current.items.find(item => item.instrumentId === s.instrumentId)?.value ?? "0").toNumber()]])
+  ...performance.series.flatMap(s => [[`i${s.instrumentId}`, null], [`c${s.instrumentId}`, new Decimal(current.items.find(item => item.instrumentId === s.instrumentId)?.value ?? "0").toNumber()]]),
+  // The last cumulative amount carries on to the current-value date: nothing was invested after it.
+  ...(all ? [["totalValue", null], ["currentTotal", new Decimal(current.value).toNumber()], ["invested", new Decimal(performance.invested).toNumber()]] : [])
  ]));
  return points;
 }

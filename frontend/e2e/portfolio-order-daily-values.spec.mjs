@@ -112,6 +112,9 @@ for (const theme of themes) {
     await link.focus();
     await page.keyboard.press('Space');
     await expect(page.getByText('Picked up portfolio Income. Position 1 of 3.')).toBeAttached();
+    await expect(page.locator('.portfolio-card.is-lifted')).toBeVisible();
+    // dnd-kit attaches the keyboard sensor in the next task after announcing pickup.
+    await page.evaluate(() => new Promise(resolve => setTimeout(() => requestAnimationFrame(resolve), 0)));
     await page.keyboard.press(page.viewportSize().width < 640 ? 'ArrowDown' : 'ArrowRight');
     await expect(page.getByText('Moved Income to position 2 of 3.')).toBeAttached();
     await page.keyboard.press('Space');

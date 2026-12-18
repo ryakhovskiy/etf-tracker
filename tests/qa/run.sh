@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 set -uo pipefail
 umask 077
+unset GIT_DIR GIT_WORK_TREE
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P) || exit 1
 script="$repo/tests/qa/run.sh"
+git_dir=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir) || exit 1
 qa=/tmp/holdings-qa
 worktree="$qa/worktree"
 logs="$qa/logs"
@@ -29,18 +31,50 @@ USAGE
 }
 
 require_session() {
-  [[ -d "$qa" && ! -L "$qa" && -O "$qa" &&
-     -f "$qa/repo" && ! -L "$qa/repo" && $(<"$qa/repo") == "$repo" ]] ||
+  private_dir "$qa" &&
+    [[ -f "$qa/repo" && ! -L "$qa/repo" && $(<"$qa/repo") == "$repo" ]] ||
     die "$qa is not a QA workspace owned by this checkout."
 }
 
+private_dir() {
+  [[ -d "$1" && ! -L "$1" && -O "$1" && $(stat -c '%a' -- "$1") == 700 ]]
+}
+
+check_state() {
+  local directory link
+  for directory in "$logs" "$qa/tmp" "$qa/go-cache" "$qa/go-mod" "$qa/npm-cache" "$qa/config"; do
+    private_dir "$directory" || die "Expected a private QA directory at $directory."
+    link=$(find "$directory" -type l -print -quit) || exit 1
+    [[ -z $link ]] || die "Linked QA state is unsupported: $link"
+  done
+  link=$(find "$qa" -maxdepth 1 -type l -print -quit) || exit 1
+  [[ -z $link ]] || die "Linked QA state is unsupported: $link"
+  check_logs
+}
+
+check_logs() {
+  local link
+  private_dir "$logs" || die "Expected a private QA log directory at $logs."
+  link=$(find "$logs" \( -type f -links +1 -o ! -type f ! -type d \) -print -quit) || exit 1
+  [[ -z $link ]] || die "Unsupported QA log entry: $link"
+}
+
 open_session() {
+  local directory
   if [[ ! -e "$qa" && ! -L "$qa" ]]; then
     mkdir -- "$qa" || exit 1
     printf '%s\n' "$repo" > "$qa/repo" || exit 1
+    for directory in "$logs" "$qa/tmp" "$qa/go-cache" "$qa/go-mod" "$qa/npm-cache" "$qa/config"; do
+      mkdir -- "$directory" || exit 1
+    done
   fi
   require_session
-  mkdir -p -- "$logs" "$qa/tmp" "$qa/go-cache" || exit 1
+}
+
+lock_controls() {
+  # Git's directory inode survives cleanup, so new sessions cannot race a removed lock.
+  exec 8<"$git_dir" || exit 1
+  flock -n 8 || die "Another QA lifecycle command is active."
 }
 
 lock_session() {
@@ -50,11 +84,9 @@ lock_session() {
 }
 
 require_worktree() {
-  local common_dir
-  common_dir=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir) || exit 1
   [[ -d "$worktree" && ! -L "$worktree" && -f "$worktree/.git" &&
      $(git -C "$worktree" rev-parse --show-toplevel) == "$worktree" &&
-     $(git -C "$worktree" rev-parse --path-format=absolute --git-common-dir) == "$common_dir" ]] ||
+     $(git -C "$worktree" rev-parse --path-format=absolute --git-common-dir) == "$git_dir" ]] ||
     die "Run prepare <commit> first."
 }
 
@@ -66,23 +98,66 @@ checkout_commit() {
     [[ $(git -C "$worktree" rev-parse HEAD) == "$commit" ]] ||
       die "The QA worktree holds a different commit. Run cleanup before preparing $commit."
   else
-    git -C "$repo" worktree add --detach "$worktree" "$commit" || exit 1
+    git -C "$repo" -c core.hooksPath=/dev/null worktree add --detach "$worktree" "$commit" || exit 1
   fi
 }
 
 set_environment() {
+  local name
+  npm_cache_seed=${npm_config_cache:-${NPM_CONFIG_CACHE:-$HOME/.npm}}
+  go_cache_seed=$(GOTOOLCHAIN=local go env GOMODCACHE) || exit 1
+  for name in "${!PLAYWRIGHT_@}"; do unset "$name"; done
+  unset NPM_CONFIG_CACHE NPM_CONFIG_USERCONFIG NPM_CONFIG_GLOBALCONFIG
   export CI=true MARKETDATA_MODE=mock NEXT_TELEMETRY_DISABLED=1 NEXT_PUBLIC_API_URL=''
-  export GOPROXY=off GOSUMDB=off GOFLAGS=-mod=readonly GOTOOLCHAIN=local
-  export GOCACHE="$qa/go-cache" TMPDIR="$qa/tmp"
+  export GOPROXY=off GOSUMDB=off GOFLAGS=-mod=readonly GOTOOLCHAIN=local GOENV=off
+  export GOPATH="$qa/go" GOMODCACHE="$qa/go-mod" GOCACHE="$qa/go-cache" TMPDIR="$qa/tmp"
+  export XDG_CONFIG_HOME="$qa/config"
+  export npm_config_cache="$qa/npm-cache" npm_config_userconfig="$qa/npmrc" npm_config_globalconfig="$qa/npm-globalrc"
   export npm_config_offline=true npm_config_logs_dir="$logs/npm"
   export PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
-  unset API_PROXY_URL BUILD_ID PLAYWRIGHT_BASE_URL PLAYWRIGHT_EXPECTED_BUILD_ID PLAYWRIGHT_PORT
+  export NEXT_DISABLE_SWC_WASM=1 NEXT_IGNORE_INCORRECT_LOCKFILE=1
+  unset API_PROXY_URL BUILD_ID NEXT_TEST_WASM NEXT_TEST_NATIVE_DIR __INTERNAL_CUSTOM_TURBOPACK_BINDINGS
+}
+
+write_state() {
+  local target=$1 content=$2 temp
+  temp=$(mktemp "$logs/.write.XXXXXX") || return 1
+  printf '%s\n' "$content" > "$temp" && mv -fT -- "$temp" "$target"
+}
+
+seed_caches() {
+  [[ ! -f "$qa/caches-seeded" ]] || return 0
+  printf '%s\n' 'Seeding isolated caches from the installed offline caches'
+  [[ -d "$npm_cache_seed/_cacache" && -d "$go_cache_seed/cache/download" ]] ||
+    die "The local npm tarballs or Go module download cache are unavailable."
+  mkdir -p "$GOMODCACHE/cache" || return 1
+  cp -a --reflink=auto "$npm_cache_seed/_cacache" "$npm_config_cache/" &&
+    cp -a --reflink=auto "$go_cache_seed/cache/download" "$GOMODCACHE/cache/" &&
+    write_state "$qa/caches-seeded" yes
 }
 
 prepare() (
   cd "$worktree/frontend" || exit 1
+  seed_caches || exit $?
   npm ci --offline --no-audit --fund=false --ignore-scripts || exit $?
-  git -C "$worktree" rev-parse HEAD > "$qa/prepared"
+  write_state "$qa/prepared" "$(git -C "$worktree" rev-parse HEAD)"
+)
+
+check_swc() (
+  node --input-type=commonjs - <<'JS'
+const libc = process.report.getReport().header.glibcVersionRuntime ? 'gnu' : 'musl';
+const name = `@next/swc-${process.platform}-${process.arch}-${libc}`;
+try {
+  const binding = require(name);
+  if (typeof binding.transformSync !== 'function') throw new Error('incomplete binding');
+  if (require(`${name}/package.json`).version !== require('next/package.json').version) {
+    throw new Error('version differs from Next.js');
+  }
+} catch (error) {
+  console.error(`Offline QA requires the installed native binding ${name}: ${error.message}`);
+  process.exitCode = 1;
+}
+JS
 )
 
 backend() (
@@ -96,6 +171,7 @@ backend() (
 frontend() (
   cd "$worktree/frontend" || exit 1
   local cpu
+  check_swc || exit $?
   cpu=$(awk '/^Cpus_allowed_list:/ {print $2}' /proc/self/status) || exit 1
   cpu=${cpu%%[-,]*}
   [[ $cpu =~ ^[0-9]+$ ]] || die "Could not read the allowed Linux CPUs."
@@ -113,13 +189,15 @@ port_free() {
 
 e2e_dev() (
   cd "$worktree/frontend" || exit 1
+  check_swc || exit $?
   port_free "$dev_port" || exit $?
   export PLAYWRIGHT_PORT="$dev_port"
-  npm run test:e2e -- "$@"
+  run_playwright e2e-dev "$@"
 )
 
 signal_in_worktree() {
-  local signal=$1 pid=$2 cwd
+  local signal=$1 pid=$2 started=$3 cwd
+  [[ $(process_start "$pid" 2>/dev/null) == "$started" ]] || return 0
   cwd=$(readlink -- "/proc/$pid/cwd") || return 0
   case $cwd in
     "$worktree"|"$worktree/"*)
@@ -144,25 +222,41 @@ JS
 
 e2e_prod() (
   cd "$worktree/frontend" || exit 1
+  check_swc || exit $?
   port_free "$prod_port" || exit $?
-  local server commit
+  local server started commit
   commit=$(git -C "$worktree" rev-parse HEAD) || exit 1
   BUILD_ID="$commit" npm run build || exit $?
   mkdir -p .next/standalone/.next/static .next/standalone/public || exit 1
   cp -a .next/static/. .next/standalone/.next/static/ &&
     cp -a public/. .next/standalone/public/ || exit $?
+  write_state "$logs/standalone.log" 'Starting standalone Next.js' || exit 1
   (
     cd .next/standalone || exit 1
     exec env HOSTNAME=127.0.0.1 PORT="$prod_port" node server.js
-  ) > "$logs/standalone.log" 2>&1 &
+  ) >> "$logs/standalone.log" 2>&1 &
   server=$!
-  trap 'signal_in_worktree TERM "$server"; wait "$server" 2>/dev/null || true' EXIT
-  printf '%s\n' "$server" > "$logs/standalone.pid"
+  started=$(process_start "$server") || exit 1
+  trap 'signal_in_worktree TERM "$server" "$started"; wait "$server" 2>/dev/null || true' EXIT
+  write_state "$logs/standalone.pid" "$server $started" || exit 1
   wait_for_http "$prod_port" || { tail -n 20 "$logs/standalone.log"; exit 1; }
   kill -0 "$server" 2>/dev/null || die "The standalone process exited."
   PLAYWRIGHT_BASE_URL="http://127.0.0.1:$prod_port" PLAYWRIGHT_EXPECTED_BUILD_ID="$commit" \
-    npm run test:e2e -- "$@"
+    run_playwright e2e-prod "$@"
 )
+
+run_playwright() {
+  local step=$1 folder
+  shift
+  for folder in test-results playwright-report "test-results/$step" "playwright-report/$step"; do
+    [[ ! -L $folder ]] || die "Linked Playwright output is unsupported: $folder"
+    if [[ -d $folder && -n $(find "$folder" -type l -print -quit) ]]; then
+      die "Linked files are unsupported in Playwright output: $folder"
+    fi
+  done
+  PLAYWRIGHT_HTML_OUTPUT_DIR="$PWD/playwright-report/$step" \
+    npm run test:e2e -- --output "$PWD/test-results/$step" "$@"
+}
 
 perform_step() {
   local step=$1
@@ -192,38 +286,73 @@ process_start() {
   printf '%s\n' "${fields[19]}"
 }
 
+live_pid() {
+  local pid started
+  [[ -f $1 && ! -L $1 ]] &&
+    read -r pid started < "$1" &&
+    [[ $pid =~ ^[0-9]+$ && $started =~ ^[0-9]+$ &&
+       $(process_start "$pid" 2>/dev/null) == "$started" ]] || return 1
+  printf '%s\n' "$pid"
+}
+
+register_worker() {
+  local pid=$BASHPID started
+  started=$(process_start "$pid") || return 1
+  write_state "$logs/active.pid" "$pid $started"
+}
+
 record_step() {
   local step=$1 result started pid=$BASHPID
   shift
   started=$(process_start "$pid") || return 1
-  rm -f -- "$logs/$step.exit"
-  printf '%s %s\n' "$pid" "$started" > "$logs/$step.pid"
-  printf 'Running %s at %s\n' "$step" "$(git -C "$worktree" rev-parse --short HEAD)" |
-    tee "$logs/$step.log"
+  rm -f -- "$logs/$step.exit" || return 1
+  write_state "$logs/$step.log" "Running $step at $(git -C "$worktree" rev-parse --short HEAD)" &&
+    write_state "$logs/$step.pid" "$pid $started" || return 1
   perform_step "$step" "$@" >> "$logs/$step.log" 2>&1
   result=$?
-  printf '%s\n' "$result" > "$logs/$step.exit"
+  write_state "$logs/$step.exit" "$result" || return 1
   printf '%s finished with exit %s. Log: %s\n' "$step" "$result" "$logs/$step.log"
   return "$result"
 }
 
+start_step() {
+  local step=$1 launcher attempt
+  rm -f -- "$logs/active.pid" "$logs/$step.pid" "$logs/$step.exit" "$logs/$step.log" || return 1
+  write_state "$logs/$step-launch.log" "Launching $step" || return 1
+  setsid bash "$script" __worker "$@" 8<&- </dev/null >> "$logs/$step-launch.log" 2>&1 &
+  launcher=$!
+  for ((attempt=0; attempt<50; attempt++)); do
+    if live_pid "$logs/$step.pid" >/dev/null || [[ -f "$logs/$step.exit" ]]; then
+      printf 'Started %s (launcher PID %s). Run tests/qa/run.sh status for progress.\n' "$step" "$launcher"
+      return 0
+    fi
+    if ! kill -0 "$launcher" 2>/dev/null; then break; fi
+    sleep 0.1
+  done
+  tail -n 10 "$logs/$step-launch.log"
+  die "The detached $step step did not register. Check status and run cleanup."
+}
+
 status() {
-  local step pid started state
+  local step pid state
+  check_logs
   for step in prepare backend frontend e2e-dev e2e-prod all; do
     if [[ -f "$logs/$step.exit" ]]; then
       state="exit $(<"$logs/$step.exit")"
-    elif [[ -f "$logs/$step.pid" ]] &&
-         read -r pid started < "$logs/$step.pid" &&
-         [[ $(process_start "$pid" 2>/dev/null) == "$started" ]]; then
+    elif pid=$(live_pid "$logs/$step.pid"); then
       state="running (PID $pid)"
     elif [[ -f "$logs/$step.pid" ]]; then
       state="interrupted"
+    elif [[ -f "$logs/$step-launch.log" ]]; then
+      state="launch attempted without a registered step"
     else
       state="not started"
     fi
     printf '%s  %s\n' "$step" "$state"
     if [[ -f "$logs/$step.log" ]]; then
       tail -n 6 "$logs/$step.log"
+    elif [[ -f "$logs/$step-launch.log" ]]; then
+      tail -n 6 "$logs/$step-launch.log"
     fi
   done
   if [[ -f "$logs/standalone.log" ]]; then
@@ -238,25 +367,54 @@ worktree_processes() {
     sed 's@^/proc/@@'
 }
 
+job_processes() {
+  local active server
+  active=$(live_pid "$logs/active.pid") || active=
+  server=$(live_pid "$logs/standalone.pid") || server=
+  [[ -n $active || -n $server ]] || return 0
+  ps -eo pid=,ppid= | awk -v roots="$active $server" '
+    { parent[$1] = $2 }
+    END {
+      count = split(roots, ids, / +/)
+      for (i = 1; i <= count; i++) if (ids[i]) owned[ids[i]] = 1
+      for (pid in parent) {
+        ancestor = pid
+        while ((ancestor in parent) && parent[ancestor] && !(ancestor in owned)) ancestor = parent[ancestor]
+        if (ancestor in owned) print pid
+      }
+    }'
+}
+
 stop() {
-  local pid attempt
-  local -a pids
-  mapfile -t pids < <(worktree_processes)
-  printf 'Worktree processes before stop: %s\n' "${pids[*]:-none}"
-  for pid in "${pids[@]}"; do signal_in_worktree TERM "$pid"; done
+  local pid attempt started active
+  local -a worktree_pids
+  local -A owned=()
+  check_logs
+  mapfile -t worktree_pids < <(worktree_processes)
+  printf 'Worktree processes before stop: %s\n' "${worktree_pids[*]:-none}"
+  while read -r pid; do
+    started=$(process_start "$pid" 2>/dev/null) || continue
+    owned[$pid]=$started
+  done < <(job_processes)
+  active=$(live_pid "$logs/active.pid") || active=
+  if [[ -n $active && -n ${owned[$active]:-} ]]; then
+    signal_in_worktree TERM "$active" "${owned[$active]}"
+  fi
+  for pid in "${!owned[@]}"; do
+    [[ $pid == "$active" ]] || signal_in_worktree TERM "$pid" "${owned[$pid]}"
+  done
   for ((attempt=0; attempt<25; attempt++)); do
-    mapfile -t pids < <(worktree_processes)
-    if ((${#pids[@]} == 0)); then
-      printf '%s\n' 'Worktree processes after stop: none'
-      return 0
-    fi
+    for pid in "${!owned[@]}"; do
+      [[ $(process_start "$pid" 2>/dev/null) == "${owned[$pid]}" ]] || unset 'owned[$pid]'
+    done
+    ((${#owned[@]} > 0)) || break
     sleep 0.2
   done
-  for pid in "${pids[@]}"; do signal_in_worktree KILL "$pid"; done
-  sleep 0.2
-  mapfile -t pids < <(worktree_processes)
-  printf 'Worktree processes after stop: %s\n' "${pids[*]:-none}"
-  ((${#pids[@]} == 0))
+  for pid in "${!owned[@]}"; do signal_in_worktree KILL "$pid" "${owned[$pid]}"; done
+  if ((${#owned[@]} > 0)); then sleep 0.2; fi
+  mapfile -t worktree_pids < <(worktree_processes)
+  printf 'Worktree processes after stop: %s\n' "${worktree_pids[*]:-none}"
+  ((${#worktree_pids[@]} == 0))
 }
 
 workspace_proof() {
@@ -271,18 +429,73 @@ workspace_proof() {
     printf '%s\n' 'QA worktree absent from Git'
   fi
   printf 'Listeners on QA ports: %s\n' "${listeners:-none}"
+  if [[ $label == After ]]; then
+    [[ ! -e "$qa" && ! -L "$qa" ]] && ! grep -Fqx "worktree $worktree" <<< "$registrations"
+  fi
 }
 
 cleanup() {
+  local registrations
   workspace_proof Before || exit $?
-  stop || die "Processes are still using the QA worktree."
+  if [[ -d "$logs" ]]; then stop || die "Processes are still using the QA worktree."; fi
   lock_session
-  if [[ -e "$worktree" || -L "$worktree" ]]; then
-    require_worktree
-    git -C "$repo" worktree remove "$worktree" || exit $?
+  registrations=$(git -C "$repo" worktree list --porcelain) || exit 1
+  if grep -Fqx "worktree $worktree" <<< "$registrations"; then
+    if [[ -e "$worktree" || -L "$worktree" ]]; then
+      require_worktree
+    else
+      mkdir -- "$worktree" || exit 1
+    fi
+    git -C "$repo" worktree remove --force "$worktree" || exit $?
+  elif [[ -e "$worktree" || -L "$worktree" ]]; then
+    die "Refusing to remove an unregistered worktree at $worktree."
+  fi
+  if [[ -e "$qa/go-mod" || -L "$qa/go-mod" ]]; then
+    private_dir "$qa/go-mod" || die "Unexpected Go module cache at $qa/go-mod."
+    # Go extracts modules into read-only directories by default.
+    chmod -R u+w -- "$qa/go-mod" || exit $?
   fi
   rm -r -- "$qa" || exit $?
   workspace_proof After
+}
+
+validate_playwright() {
+  local step=$1 option value
+  shift
+  playwright_args=()
+  while (($#)); do
+    option=${1%%=*}
+    case $option in
+      --project|--grep|--grep-invert)
+        if [[ $1 == *=* ]]; then
+          value=${1#*=}
+        else
+          shift
+          value=${1:-}
+        fi
+        [[ -n $value ]] || die "$option needs a value."
+        if [[ $option == --project ]]; then
+          case $value in
+            mobile|desktop|mobile-narrow) ;;
+            pwa-360|pwa-375|pwa-1280) [[ $step == e2e-prod ]] || die "PWA projects require e2e-prod." ;;
+            *) die "Unknown Playwright project: $value" ;;
+          esac
+        fi
+        playwright_args+=("$option=$value")
+        ;;
+      --list)
+        [[ $1 == --list ]] || die "Use --list without a value."
+        playwright_args+=("$1")
+        ;;
+      e2e/*.spec.mjs)
+        [[ $1 =~ ^e2e/[a-zA-Z0-9._/-]+\.spec\.mjs$ && $1 != *..* ]] ||
+          die "Use a spec path under frontend/e2e."
+        playwright_args+=("$1")
+        ;;
+      *) die "Unsupported Playwright argument: $1" ;;
+    esac
+    shift
+  done
 }
 
 validate_step() {
@@ -292,7 +505,7 @@ validate_step() {
     prepare) (($# == 1)) || die "Usage: tests/qa/run.sh prepare <commit>" ;;
     backend) (($# == 0)) || [[ $# == 1 && $1 == --race ]] || die "Use backend [--race]." ;;
     frontend) (($# == 0)) || die "frontend takes no arguments." ;;
-    e2e-dev|e2e-prod) ;;
+    e2e-dev|e2e-prod) validate_playwright "$step" "$@" ;;
     all) (($# <= 1)) || die "Use all [commit]." ;;
     *) die "Unknown QA step: $step" ;;
   esac
@@ -300,19 +513,23 @@ validate_step() {
 
 if [[ ${1:-} == __worker ]]; then
   shift
-  [[ $(pwd -P) == "$worktree" && -e /proc/$$/fd/9 ]] || die "Use start to launch a QA worker."
+  [[ $(pwd -P) == "$worktree" && $(readlink "/proc/$$/fd/9") == "$qa/lock" ]] &&
+    grep -Eq '^lock:.*FLOCK.*WRITE' "/proc/$$/fdinfo/9" || die "Use start to launch a QA worker."
   require_session
+  validate_step "$@"
+  if [[ $1 == e2e-* ]]; then set -- "$1" "${playwright_args[@]}"; fi
   set_environment
+  register_worker || exit 1
   record_step "$@"
   exit $?
 fi
 
 [[ $(pwd -P) == "$repo" ]] || die "Run tests/qa/run.sh from the repository root."
-unset GIT_DIR GIT_WORK_TREE
 case ${1:-} in
   -h|--help|'') usage; exit 0 ;;
   status|stop|cleanup)
     (($# == 1)) || die "$1 takes no arguments."
+    if [[ $1 != status ]]; then lock_controls; fi
     if [[ ! -e "$qa" && ! -L "$qa" ]]; then
       if [[ $1 == cleanup ]]; then workspace_proof After; else printf '%s\n' 'No QA workspace.'; fi
       exit $?
@@ -332,8 +549,11 @@ step=${1:-}
 [[ -n $step ]] || die "Use start <step> [args]."
 shift
 validate_step "$step" "$@"
+if [[ $step == e2e-* ]]; then set -- "${playwright_args[@]}"; fi
+lock_controls
 if [[ $step == prepare || $step == all ]]; then open_session; else require_session; fi
 lock_session
+check_state
 case $step in
   prepare) checkout_commit "$1"; rm -f -- "$qa/prepared" ;;
   all)
@@ -349,13 +569,15 @@ case $step in
       die "Run prepare <commit> successfully before $step."
     ;;
 esac
-[[ -z $(git -C "$worktree" status --porcelain --untracked-files=normal) ]] ||
+worktree_status=$(git -C "$worktree" status --porcelain --untracked-files=normal) || exit 1
+[[ -z $worktree_status ]] ||
   die "The QA worktree has local changes. Inspect it before running tests."
 cd "$worktree" || exit 1
 if $detached; then
-  setsid bash "$script" __worker "$step" "$@" </dev/null > "$logs/$step-launch.log" 2>&1 &
-  printf 'Started %s (launcher PID %s). Run tests/qa/run.sh status for progress.\n' "$step" "$!"
+  start_step "$step" "$@"
 else
   set_environment
+  register_worker || exit 1
+  exec 8<&-
   record_step "$step" "$@"
 fi

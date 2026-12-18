@@ -5,6 +5,9 @@ command prefix approval. The runner uses local Go, Node, npm, the npm and Go
 dependency caches, Playwright and its installed Chromium. It expects Linux
 `flock`, `setsid`, `taskset`, `ss` and `/proc`.
 
+Prepare commits and test code you trust. Build configuration and test code run
+under your account.
+
 ## Full verification
 
 ```sh
@@ -27,7 +30,7 @@ worktree's commit, or the shared checkout's HEAD for a new session.
 
 | Step | What it runs |
 | --- | --- |
-| `prepare <commit>` | Creates a clean detached Git worktree at the commit and runs `npm ci --offline --no-audit --fund=false --ignore-scripts`. If a different commit is already prepared, clean up before changing it. |
+| `prepare <commit>` | Creates a clean detached Git worktree, seeds isolated caches from the installed caches, and runs `npm ci --offline --no-audit --fund=false --ignore-scripts`. If a different commit is already prepared, clean up before changing it. |
 | `backend [--race]` | Runs `go vet ./...` and `go test ./...`. The optional flag also runs `CGO_ENABLED=1 go test -race ./...`. |
 | `frontend` | Runs `npm test` with one test file at a time, then `npm run typecheck` and the existing theme contrast check. One allowed CPU is assigned to the npm test process so Node's test concurrency stays fixed. |
 | `e2e-dev [Playwright args]` | Runs the dev projects `mobile`, `desktop` and `mobile-narrow`. Playwright owns the Next.js dev server on `127.0.0.1:37483`. |
@@ -40,21 +43,27 @@ commit, this runs its Daily prices browser cases in one project.
 tests/qa/run.sh start e2e-dev --project=mobile-narrow --grep 'Daily prices switches'
 ```
 
+Browser steps accept `--project`, `--grep`, `--grep-invert`, `--list` and spec
+paths such as `e2e/portfolio-order-daily-values.spec.mjs`.
+
 The runner sets CI and mock-market-data mode, disables Next.js telemetry and
 uses same-origin API URLs. Go uses `GOPROXY=off`, the installed toolchain and
-read-only module resolution. npm uses its local cache and skips dependency
-installation scripts. Playwright uses the installed Chromium.
+read-only module resolution. The installed caches are read sources for the QA
+session's writable copies. npm skips dependency installation scripts. The runner
+checks the installed native SWC binding before running Next.js. Playwright uses
+the installed Chromium.
 
 ## State and cleanup
 
 The runner uses `/tmp/holdings-qa`, with the checkout in
 `/tmp/holdings-qa/worktree` and step logs, PID records and exit codes in
 `/tmp/holdings-qa/logs`. Playwright reports and traces are in the worktree's
-`frontend/playwright-report` and `frontend/test-results`. Inspect the logs before
+`frontend/playwright-report` and `frontend/test-results`, in separate directories
+for dev and standalone. Inspect the logs before
 cleanup if a test fails.
 
-One step can run at a time. A busy port fails the step. Stop checks each
-process's working directory before signalling it. Cleanup prints the worktree
-registration, process and port evidence before and after removing the detached
-worktree and QA directory. Keep other shells outside the disposable worktree
-while using the runner.
+One step can run at a time. A busy port fails the step. Stop checks the QA
+process's identity and working directory before signalling it. Cleanup reports
+other processes using the worktree and waits for you to close them. It prints
+the worktree registration, process and port evidence before and after removing
+the detached worktree and QA directory.

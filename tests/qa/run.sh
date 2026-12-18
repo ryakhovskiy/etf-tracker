@@ -78,8 +78,13 @@ lock_controls() {
 }
 
 lock_session() {
-  [[ ! -L "$qa/lock" ]] || die "Unexpected symbolic link at $qa/lock"
-  exec 9>"$qa/lock" || exit 1
+  local lock="$qa/lock"
+  if [[ ! -e $lock && ! -L $lock ]]; then
+    (set -o noclobber; : > "$lock") || exit 1
+  fi
+  [[ -f $lock && ! -L $lock && -O $lock && $(stat -c '%a:%h' -- "$lock") == 600:1 ]] ||
+    die "Unsafe QA session lock: $lock"
+  exec 9<>"$lock" || exit 1
   flock -n 9 || die "A QA step is already running. Use status or stop."
 }
 
@@ -126,14 +131,17 @@ write_state() {
 }
 
 seed_caches() {
+  local link
   [[ ! -f "$qa/caches-seeded" ]] || return 0
   printf '%s\n' 'Seeding isolated caches from the installed offline caches'
   [[ -d "$npm_cache_seed/_cacache" && -d "$go_cache_seed/cache/download" ]] ||
     die "The local npm tarballs or Go module download cache are unavailable."
   mkdir -p "$GOMODCACHE/cache" || return 1
   cp -a --reflink=auto "$npm_cache_seed/_cacache" "$npm_config_cache/" &&
-    cp -a --reflink=auto "$go_cache_seed/cache/download" "$GOMODCACHE/cache/" &&
-    write_state "$qa/caches-seeded" yes
+    cp -a --reflink=auto "$go_cache_seed/cache/download" "$GOMODCACHE/cache/" || return 1
+  link=$(find "$npm_config_cache" "$GOMODCACHE" -type l -print -quit) || return 1
+  [[ -z $link ]] || die "The copied build caches contain a link: $link"
+  write_state "$qa/caches-seeded" yes
 }
 
 prepare() (
@@ -190,9 +198,12 @@ port_free() {
 e2e_dev() (
   cd "$worktree/frontend" || exit 1
   check_swc || exit $?
-  port_free "$dev_port" || exit $?
-  export PLAYWRIGHT_PORT="$dev_port"
-  run_playwright e2e-dev "$@"
+  local arg
+  local -a projects=(--project=mobile --project=desktop --project=mobile-narrow)
+  for arg in "$@"; do
+    if [[ $arg == --project=* ]]; then projects=(); break; fi
+  done
+  run_browser_server e2e-dev "$dev_port" "" "${projects[@]}" "$@"
 )
 
 signal_in_worktree() {
@@ -208,11 +219,14 @@ signal_in_worktree() {
 }
 
 wait_for_http() {
-  node --input-type=module - "$1" <<'JS'
-const url = `http://127.0.0.1:${process.argv[2]}/`;
+  node --input-type=module - "$1" "$2" <<'JS'
+const [port, build] = process.argv.slice(2);
+const url = `http://127.0.0.1:${port}/${build ? 'sw.js' : ''}`;
 for (let i = 0; i < 80; i++) {
   const response = await fetch(url, { signal: AbortSignal.timeout(1000) }).catch(() => null);
-  if (response?.ok) process.exit(0);
+  if (response?.ok && (!build || (await response.text()).includes(`const VERSION = ${JSON.stringify(build)};`))) {
+    process.exit(0);
+  }
   await new Promise(resolve => setTimeout(resolve, 250));
 }
 console.error(`Standalone server did not become ready at ${url}`);
@@ -224,25 +238,40 @@ e2e_prod() (
   cd "$worktree/frontend" || exit 1
   check_swc || exit $?
   port_free "$prod_port" || exit $?
-  local server started commit
+  local commit
   commit=$(git -C "$worktree" rev-parse HEAD) || exit 1
   BUILD_ID="$commit" npm run build || exit $?
   mkdir -p .next/standalone/.next/static .next/standalone/public || exit 1
   cp -a .next/static/. .next/standalone/.next/static/ &&
     cp -a public/. .next/standalone/public/ || exit $?
-  write_state "$logs/standalone.log" 'Starting standalone Next.js' || exit 1
+  run_browser_server e2e-prod "$prod_port" "$commit" "$@"
+)
+
+run_browser_server() (
+  local step=$1 port=$2 commit=$3 server started listeners
+  shift 3
+  port_free "$port" || exit $?
+  write_state "$logs/$step-server.log" "Starting Next.js on 127.0.0.1:$port" || exit 1
   (
-    cd .next/standalone || exit 1
-    exec env HOSTNAME=127.0.0.1 PORT="$prod_port" node server.js
-  ) >> "$logs/standalone.log" 2>&1 &
+    if [[ $step == e2e-dev ]]; then
+      exec node node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port "$port"
+    else
+      cd .next/standalone || exit 1
+      exec env HOSTNAME=127.0.0.1 PORT="$port" node server.js
+    fi
+  ) >> "$logs/$step-server.log" 2>&1 &
   server=$!
   started=$(process_start "$server") || exit 1
   trap 'signal_in_worktree TERM "$server" "$started"; wait "$server" 2>/dev/null || true' EXIT
-  write_state "$logs/standalone.pid" "$server $started" || exit 1
-  wait_for_http "$prod_port" || { tail -n 20 "$logs/standalone.log"; exit 1; }
-  kill -0 "$server" 2>/dev/null || die "The standalone process exited."
-  PLAYWRIGHT_BASE_URL="http://127.0.0.1:$prod_port" PLAYWRIGHT_EXPECTED_BUILD_ID="$commit" \
-    run_playwright e2e-prod "$@"
+  write_state "$logs/$step-server.pid" "$server $started" || exit 1
+  wait_for_http "$port" "$commit" || { tail -n 20 "$logs/$step-server.log"; exit 1; }
+  [[ $(process_start "$server" 2>/dev/null) == "$started" ]] || die "The Next.js server exited."
+  if [[ $step == e2e-prod ]]; then
+    listeners=$(ss -H -ltnp "sport = :$port") || exit 1
+    grep -Fq "pid=$server," <<< "$listeners" || die "Standalone PID $server does not own port $port."
+  fi
+  PLAYWRIGHT_BASE_URL="http://127.0.0.1:$port" PLAYWRIGHT_EXPECTED_BUILD_ID="$commit" \
+    run_playwright "$step" "$@"
 )
 
 run_playwright() {
@@ -282,23 +311,24 @@ process_start() {
   local -a fields
   IFS= read -r stat < "/proc/$1/stat" || return 1
   read -r -a fields <<< "${stat##*) }"
-  [[ ${fields[0]:-} != Z && -n ${fields[19]:-} ]] || return 1
+  [[ -n ${fields[19]:-} && ( ${fields[0]:-} != Z || ${2:-} == include-zombies ) ]] || return 1
   printf '%s\n' "${fields[19]}"
 }
 
 live_pid() {
-  local pid started
+  local pid started session
   [[ -f $1 && ! -L $1 ]] &&
-    read -r pid started < "$1" &&
+    read -r pid started session < "$1" &&
     [[ $pid =~ ^[0-9]+$ && $started =~ ^[0-9]+$ &&
        $(process_start "$pid" 2>/dev/null) == "$started" ]] || return 1
   printf '%s\n' "$pid"
 }
 
 register_worker() {
-  local pid=$BASHPID started
+  local pid=$BASHPID started session
   started=$(process_start "$pid") || return 1
-  write_state "$logs/active.pid" "$pid $started"
+  session=$(ps -p "$pid" -o sid=) || return 1
+  write_state "$logs/active.pid" "$pid $started ${session//[[:space:]]/}"
 }
 
 record_step() {
@@ -355,10 +385,12 @@ status() {
       tail -n 6 "$logs/$step-launch.log"
     fi
   done
-  if [[ -f "$logs/standalone.log" ]]; then
-    printf '%s\n' 'standalone server log'
-    tail -n 6 "$logs/standalone.log"
-  fi
+  for step in e2e-dev e2e-prod; do
+    if [[ -f "$logs/$step-server.log" ]]; then
+      printf '%s server log\n' "$step"
+      tail -n 6 "$logs/$step-server.log"
+    fi
+  done
 }
 
 worktree_processes() {
@@ -368,12 +400,17 @@ worktree_processes() {
 }
 
 job_processes() {
-  local active server
+  local active dev_server prod_server session
   active=$(live_pid "$logs/active.pid") || active=
-  server=$(live_pid "$logs/standalone.pid") || server=
-  [[ -n $active || -n $server ]] || return 0
-  ps -eo pid=,ppid= | awk -v roots="$active $server" '
-    { parent[$1] = $2 }
+  dev_server=$(live_pid "$logs/e2e-dev-server.pid") || dev_server=
+  prod_server=$(live_pid "$logs/e2e-prod-server.pid") || prod_server=
+  session=$(job_session) || session=
+  [[ -n $active || -n $dev_server || -n $prod_server || -n $session ]] || return 0
+  ps -eo pid=,ppid=,sid= | awk -v roots="$active $dev_server $prod_server" -v session="$session" '
+    {
+      parent[$1] = $2
+      if (session && $3 == session) owned[$1] = 1
+    }
     END {
       count = split(roots, ids, / +/)
       for (i = 1; i <= count; i++) if (ids[i]) owned[ids[i]] = 1
@@ -383,6 +420,18 @@ job_processes() {
         if (ancestor in owned) print pid
       }
     }'
+}
+
+job_session() {
+  local pid started session current
+  [[ -f "$logs/active.pid" ]] &&
+    read -r pid started session < "$logs/active.pid" &&
+    [[ $pid =~ ^[0-9]+$ && $started =~ ^[0-9]+$ && $pid == "$session" ]] || return 1
+  # With setsid the leader PID identifies the session even after reparenting.
+  # Reject a reused leader PID before selecting any remaining session members.
+  current=$(process_start "$pid" include-zombies 2>/dev/null) || current=
+  [[ -z $current || $current == "$started" ]] || return 1
+  printf '%s\n' "$session"
 }
 
 stop() {
@@ -399,7 +448,18 @@ stop() {
   active=$(live_pid "$logs/active.pid") || active=
   if [[ -n $active && -n ${owned[$active]:-} ]]; then
     signal_in_worktree TERM "$active" "${owned[$active]}"
+    for ((attempt=0; attempt<10; attempt++)); do
+      [[ $(process_start "$active" 2>/dev/null) == "${owned[$active]}" ]] || break
+      sleep 0.1
+    done
+    if [[ $(process_start "$active" 2>/dev/null) != "${owned[$active]}" ]]; then
+      printf '%s\n' 'QA worker exited. Checking its recorded servers and session.'
+    fi
   fi
+  while read -r pid; do
+    started=$(process_start "$pid" 2>/dev/null) || continue
+    owned[$pid]=$started
+  done < <(job_processes)
   for pid in "${!owned[@]}"; do
     [[ $pid == "$active" ]] || signal_in_worktree TERM "$pid" "${owned[$pid]}"
   done

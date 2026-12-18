@@ -33,7 +33,7 @@ worktree's commit, or the shared checkout's HEAD for a new session.
 | `prepare <commit>` | Creates a clean detached Git worktree, seeds isolated caches from the installed caches, and runs `npm ci --offline --no-audit --fund=false --ignore-scripts`. If a different commit is already prepared, clean up before changing it. |
 | `backend [--race]` | Runs `go vet ./...` and `go test ./...`. The optional flag also runs `CGO_ENABLED=1 go test -race ./...`. |
 | `frontend` | Runs `npm test` with one test file at a time, then `npm run typecheck` and the existing theme contrast check. One allowed CPU is assigned to the npm test process so Node's test concurrency stays fixed. |
-| `e2e-dev [Playwright args]` | Runs the dev projects `mobile`, `desktop` and `mobile-narrow`. Playwright owns the Next.js dev server on `127.0.0.1:37483`. |
+| `e2e-dev [Playwright args]` | Starts the Next.js dev server on `127.0.0.1:37483` and runs the dev projects `mobile`, `desktop` and `mobile-narrow`. |
 | `e2e-prod [Playwright args]` | Builds with the worktree commit as `BUILD_ID`, copies the assets into the standalone output, and starts it on `127.0.0.1:37484`. Runs all six projects, including `pwa-360`, `pwa-375` and `pwa-1280`, using that URL and expected build identity. |
 
 Start long steps with `start <step> [args]`. For example, after preparing a
@@ -62,8 +62,9 @@ The runner uses `/tmp/holdings-qa`, with the checkout in
 for dev and standalone. Inspect the logs before
 cleanup if a test fails.
 
-One step can run at a time. A busy port fails the step. Stop checks the QA
-process's identity and working directory before signalling it. Cleanup reports
-other processes using the worktree and waits for you to close them. It prints
+One step can run at a time. A busy port fails the step. Stop checks identities
+and working directories before signalling the QA job and its registered
+servers. Cleanup reports and leaves any other processes using the worktree.
+It prints
 the worktree registration, process and port evidence before and after removing
 the detached worktree and QA directory.

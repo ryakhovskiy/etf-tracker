@@ -42,8 +42,9 @@ export function useDailyValues(id: string, performance: Performance | null, acti
   // Hidden or switched off: nothing is requested, and the next visit (or switching on) starts a new request.
   if (!active || !enabled) {
    requested.current = null;
-   // Switched off: what was loaded is dropped, so switching on shows the loading state and never the old chart. Leaving the tab keeps it.
-   if (!enabled) setState(current => current.for === null ? current : { for: null, ...NONE });
+   // Left the tab or switched off: what was loaded is dropped, so the next visit (or switching on) shows the loading state
+   // with the purchase-price chart until the new answer arrives, never the old daily chart.
+   setState(current => current.for === null ? current : { for: null, ...NONE });
    return;
   }
   if (requested.current === performance) return;

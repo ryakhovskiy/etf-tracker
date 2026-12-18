@@ -39,10 +39,19 @@ func (h *Handler) yahooSymbol(ctx context.Context, user string, ref database.Ins
 		return "", err
 	}
 	if err = h.store.SetYahooSymbol(ctx, ref.ID, symbol, time.Now()); err != nil {
-		return "", err
+		return "", &symbolStoreError{err}
 	}
 	return symbol, nil
 }
+
+// symbolStoreError marks a failure of our own store while caching a resolved
+// Yahoo symbol, as opposed to trouble with Yahoo. It reads and unwraps exactly
+// like the error it carries, so callers that treat any yahooSymbol error alike
+// are unaffected; a caller that must tell the two apart uses errors.As.
+type symbolStoreError struct{ err error }
+
+func (e *symbolStoreError) Error() string { return e.err.Error() }
+func (e *symbolStoreError) Unwrap() error { return e.err }
 
 type yahooEstimate struct {
 	Requests   int     `json:"requests"`

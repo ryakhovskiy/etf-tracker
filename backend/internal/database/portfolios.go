@@ -8,7 +8,10 @@ import (
 )
 
 var ErrNameTaken = errors.New("A portfolio with this name already exists.") //nolint:staticcheck // user-facing message, shown verbatim by the API
-var ErrInvalid = errors.New("Invalid instrument ids.")                      //nolint:staticcheck // user-facing message, shown verbatim by the API
+// ErrPortfoliosStale means a reorder named a different set of portfolios than the
+// user has now (created or deleted elsewhere in the meantime).
+var ErrPortfoliosStale = errors.New("The portfolios changed. Reload and try again.") //nolint:staticcheck // user-facing message, shown verbatim by the API
+var ErrInvalid = errors.New("Invalid instrument ids.")                               //nolint:staticcheck // user-facing message, shown verbatim by the API
 
 type Portfolio struct {
 	ID        int64  `json:"id"`
@@ -38,7 +41,19 @@ type Instrument struct {
 }
 
 func (s *Store) Portfolios(ctx context.Context, user string) ([]Portfolio, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT p.id,p.name,p.created_at,COUNT(i.instrument_id) FROM portfolios p LEFT JOIN portfolio_items i ON i.portfolio_id=p.id WHERE p.user_id=? GROUP BY p.id ORDER BY p.name`, user)
+	return listPortfolios(ctx, s.db, user)
+}
+
+// portfolioQuerier is what the list query needs: the pool for a plain read, or
+// the connection of a write transaction for a snapshot taken inside it.
+type portfolioQuerier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// listPortfolios lists the user's portfolios in their own order. It is shared by
+// the list endpoint and by the reorder, which returns it from its transaction.
+func listPortfolios(ctx context.Context, q portfolioQuerier, user string) ([]Portfolio, error) {
+	rows, err := q.QueryContext(ctx, `SELECT p.id,p.name,p.created_at,COUNT(i.instrument_id) FROM portfolios p LEFT JOIN portfolio_items i ON i.portfolio_id=p.id WHERE p.user_id=? GROUP BY p.id ORDER BY p.position,p.id`, user)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +127,8 @@ func (s *Store) SavePortfolio(ctx context.Context, user string, id int64, name s
 			if current >= s.limits.Portfolios {
 				return limitError("PORTFOLIO_LIMIT_REACHED", s.limits.Portfolios, current)
 			}
-			result, err := conn.ExecContext(ctx, "INSERT INTO portfolios(user_id,name) VALUES (?,?)", user, name)
+			// A new portfolio goes to the end of the user's order.
+			result, err := conn.ExecContext(ctx, "INSERT INTO portfolios(user_id,name,position) VALUES (?,?,?)", user, name, current)
 			if err != nil {
 				return err
 			}
@@ -143,8 +159,79 @@ func (s *Store) DeletePortfolio(ctx context.Context, user string, id int64) erro
 			return ErrNotFound
 		}
 		// Favorites are independent of portfolios: deleting one never un-stars a title.
-		return nil
+		return compactPortfolios(ctx, conn, user)
 	})
+}
+
+// ReorderPortfolios rewrites the positions to follow ids, atomically, and returns
+// the user's portfolios in the new order read in the same transaction, so the
+// answer is exactly the state that was validated and saved. ids must name exactly
+// the user's current portfolios (each once), else ErrPortfoliosStale and nothing
+// changes.
+func (s *Store) ReorderPortfolios(ctx context.Context, user string, ids []int64) ([]Portfolio, error) {
+	var out []Portfolio
+	err := s.write(ctx, func(conn *sql.Conn) error {
+		current, err := portfolioIDs(ctx, conn, user)
+		if err != nil {
+			return err
+		}
+		if len(current) != len(ids) {
+			return ErrPortfoliosStale
+		}
+		known := make(map[int64]bool, len(current))
+		for _, id := range current {
+			known[id] = true
+		}
+		for _, id := range ids {
+			if !known[id] {
+				return ErrPortfoliosStale
+			}
+			delete(known, id) // a repeated id is missing the second time
+		}
+		for i, id := range ids {
+			if _, err := conn.ExecContext(ctx, "UPDATE portfolios SET position=? WHERE user_id=? AND id=?", i, user, id); err != nil {
+				return err
+			}
+		}
+		out, err = listPortfolios(ctx, conn, user)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// portfolioIDs returns the user's portfolio ids in position order.
+func portfolioIDs(ctx context.Context, conn *sql.Conn, user string) ([]int64, error) {
+	rows, err := conn.QueryContext(ctx, "SELECT id FROM portfolios WHERE user_id=? ORDER BY position,id", user)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	ids := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// compactPortfolios renumbers the user's positions 0..n-1 keeping their order.
+func compactPortfolios(ctx context.Context, conn *sql.Conn, user string) error {
+	ids, err := portfolioIDs(ctx, conn, user)
+	if err != nil {
+		return err
+	}
+	for i, id := range ids {
+		if _, err := conn.ExecContext(ctx, "UPDATE portfolios SET position=? WHERE user_id=? AND id=? AND position!=?", i, user, id, i); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type AddedItems struct {

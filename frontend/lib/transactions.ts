@@ -8,6 +8,10 @@ export type CurrentItem = { instrumentId: number; units: string; priceEur: strin
 export type CurrentValuation = Valuation & { asOfFrom: string; asOfTo: string; lastFetchedAt: string; partial: boolean; chartPoint: boolean; items: CurrentItem[] };
 export type PerformanceSeries = { instrumentId: number; ticker: string; name: string; values: string[] };
 export type Performance = { atPurchase: Valuation; current: CurrentValuation | null; dates: string[]; series: PerformanceSeries[]; totals: string[]; invested: string; investedTotals: string[] };
+/** One close of a held position: units held now × that day's close in EUR (`GET /api/portfolios/{id}/daily-values`). */
+export type DailyPoint = { day: string; value: string };
+export type DailyItem = { instrumentId: number; /** The position's own last purchase date. */ from: string; points: DailyPoint[] };
+export type DailyValues = { items: DailyItem[]; /** Set when Yahoo or FX data was incomplete (e.g. YAHOO_UNAVAILABLE). */ warning?: string };
 export type TransactionChange = { change: string; changePct: string | null };
 export type TransactionLinePerformance = TransactionChange & { currentPrice: string; quoteDate: string; priceChange: string; priceChangePct: string | null };
 export type TransactionGroupPerformance = Partial<TransactionChange> & { pricedLines: number; totalLines: number; allLines: number };
@@ -56,11 +60,84 @@ export function rowProblem(row: PlanRow): string {
 }
 export function total(rows: PlanRow[]) { return rows.reduce((sum,row) => {try{return sum.add(decimal(row.amount,2,true));}catch{return sum;}},new Decimal(0)).toFixed(2); }
 export function hasPrice(raw: string) { try { return decimal(raw,4,true).gt(0); } catch { return false; } }
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** A real calendar day (YYYY-MM-DD): "2026-11-31" is rejected, not rolled over to December 1. */
+const isDay = (value: string) => {
+ if (!DAY.test(value)) return false;
+ const time = Date.parse(`${value}T00:00:00Z`);
+ // Month 13 or day 32 parse to NaN, which toISOString would throw on.
+ return !Number.isNaN(time) && new Date(time).toISOString().slice(0, 10) === value;
+};
+/** The daily values are EUR strings with exactly 2 decimals (the API contract); anything else is malformed. */
+const MONEY = /^-?\d+\.\d{2}$/;
+/** The daily-values response, or null when it is missing or malformed (the chart then draws as without it). */
+export function parseDailyValues(raw: unknown): DailyValues | null {
+ if (typeof raw !== "object" || raw === null) return null;
+ const { items, warning } = raw as { items?: unknown; warning?: unknown };
+ if (!Array.isArray(items) || (warning !== undefined && typeof warning !== "string")) return null;
+ const parsed: DailyItem[] = [];
+ for (const item of items as Record<string, unknown>[]) {
+  if (typeof item !== "object" || item === null || !Number.isInteger(item.instrumentId) || typeof item.from !== "string" || !isDay(item.from) || !Array.isArray(item.points)) return null;
+  const points: DailyPoint[] = [];
+  for (const point of item.points as Record<string, unknown>[]) {
+   if (typeof point !== "object" || point === null || typeof point.day !== "string" || !isDay(point.day) || typeof point.value !== "string" || !MONEY.test(point.value)) return null;
+   points.push({ day: point.day, value: point.value });
+  }
+  parsed.push({ instrumentId: item.instrumentId as number, from: item.from, points: points.sort((a, b) => a.day < b.day ? -1 : a.day > b.day ? 1 : 0) });
+ }
+ return warning ? { items: parsed, warning } : { items: parsed };
+}
+
+export type DailyDay = { day: string; /** EUR with 2 decimals per instrument id. */ values: Record<number, string>; /** EUR with 2 decimals. */ total: string };
+const CENTS = /^-?\d+\.\d\d$/;
+const toCents = (value: string) => CENTS.test(value) ? value : new Decimal(value).toFixed(2);
+const ZERO = BigInt(0), HUNDRED = BigInt(100);
+const formatCents = (cents: bigint) => { const abs = cents < ZERO ? -cents : cents; return `${cents < ZERO ? "-" : ""}${abs / HUNDRED}.${String(abs % HUNDRED).padStart(2, "0")}`; };
+/**
+ * The per-day points between the last purchase and the current-value date, or [] when there are none.
+ * Only the positions in `performance.series` count, from `performance.dates.at(-1)` on, so a filtered
+ * selection needs no new request. A position without a close on a drawn day carries its last close after
+ * its last purchase, or, before its first close, its purchase-price value on the last purchase date.
+ * Pure: callers that redraw often (the chart on pan and zoom) keep the result themselves.
+ */
+export function dailySegment(performance: Performance, rawDaily: DailyValues | null | undefined): DailyDay[] {
+ if (typeof rawDaily !== "object" || rawDaily === null) return [];
+ return buildSegment(performance, rawDaily);
+}
+function buildSegment(performance: Performance, rawDaily: DailyValues): DailyDay[] {
+ const current = performance.current;
+ const last = performance.dates.at(-1);
+ // Anything malformed counts as no daily data, so the chart is exactly the quote-only one.
+ const daily = parseDailyValues(rawDaily);
+ if (!daily || !current?.chartPoint || !last || performance.series.length === 0) return [];
+ const end = current.asOfTo;
+ const byId = new Map(daily.items.map(item => [item.instrumentId, item.points]));
+ const lines = performance.series.map(s => ({ id: s.instrumentId, points: byId.get(s.instrumentId) ?? [], purchase: s.values.at(-1) ?? "0", at: -1 }));
+ const days = [...new Set(lines.flatMap(line => line.points.map(point => point.day)).filter(day => day > last && day < end))].sort();
+ // Daily closes are canonical (2 decimals), so their sum is exact in integer cents. A purchase value that is
+ // not canonical would be rounded before summing there, so then the sum of the raw strings stays in Decimal.
+ const exact = lines.every(line => CENTS.test(line.purchase));
+ return days.map(day => {
+  const values: Record<number, string> = {};
+  let cents = ZERO;
+  let decimals = new Decimal(0);
+  for (const line of lines) {
+   // Points are ascending, so the pointer only moves forward.
+   while (line.at + 1 < line.points.length && line.points[line.at + 1].day <= day) line.at++;
+   const raw = line.at >= 0 ? line.points[line.at].value : line.purchase;
+   values[line.id] = toCents(raw);
+   if (exact) cents += BigInt(raw.replace(".", "")); else decimals = decimals.add(raw);
+  }
+  return { day, values, total: exact ? formatCents(cents) : decimals.toFixed(2) };
+ });
+}
 export type ChartDataOptions = {
  /** "All" mode only: also plot the portfolio total (`totalValue`, `currentTotal`) and the cumulative invested line (`invested`). Split mode never reads `investedTotals`. */
  all?: boolean;
+ /** Daily market values: adds one point per trading day between the last purchase and the current-value point. */
+ daily?: DailyValues | null;
 };
-export function chartData(performance: Performance, { all = false }: ChartDataOptions = {}) {
+export function chartData(performance: Performance, { all = false, daily = null }: ChartDataOptions = {}) {
  // Recharts needs numeric SVG coordinates; all arithmetic and displayed values retain decimal strings.
  const current = performance.current;
  const extra = !!current?.chartPoint;
@@ -69,6 +146,14 @@ export function chartData(performance: Performance, { all = false }: ChartDataOp
   ...performance.series.flatMap(s => [[`i${s.instrumentId}`,new Decimal(s.values[i] ?? "0").toNumber()], [`c${s.instrumentId}`,extra && i === performance.dates.length-1 ? new Decimal(s.values[i] ?? "0").toNumber() : null]]),
   ["total",performance.totals[i]],
   ...(all ? [["totalValue", new Decimal(performance.totals[i] ?? "0").toNumber()], ["currentTotal", extra && i === performance.dates.length-1 ? new Decimal(performance.totals[i] ?? "0").toNumber() : null], ["invested", new Decimal(performance.investedTotals[i] ?? "0").toNumber()]] : [])
+ ]));
+ const investedNumber = new Decimal(performance.invested).toNumber();
+ for (const day of dailySegment(performance, daily)) points.push(Object.fromEntries([
+  ["date", Date.parse(`${day.day}T00:00:00Z`)], ["isCurrent", false], ["isDaily", true], ["total", day.total],
+  // The values are already EUR strings with 2 decimals: Number() is only for the SVG coordinate.
+  ...performance.series.flatMap(s => [[`i${s.instrumentId}`, null], [`c${s.instrumentId}`, Number(day.values[s.instrumentId])], [`v${s.instrumentId}`, day.values[s.instrumentId]]]),
+  // Nothing was invested after the last purchase, so the invested line stays flat.
+  ...(all ? [["totalValue", null], ["currentTotal", Number(day.total)], ["invested", investedNumber]] : [])
  ]));
  if (extra && current) points.push(Object.fromEntries([
   ["date", Date.parse(`${current.asOfTo}T00:00:00Z`)], ["isCurrent", true], ["total", current.value],

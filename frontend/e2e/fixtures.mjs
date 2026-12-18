@@ -143,6 +143,7 @@ export async function mockAPI(page, { loggedIn = true, routingContext = page, pr
       if (path === '/api/portfolios/summaries') return json(portfolioSummary());
       if (path === '/api/portfolios/1') return json(portfolio);
       if (path === '/api/portfolios/1/performance') return json(selectedPerformance(url));
+      if (path === '/api/portfolios/1/daily-values') return json({ items: [] });
       if (path === '/api/portfolios/1/transactions') return json(transactions);
       if (path === '/api/portfolios/1/items') return json(instruments.map(item => ({ instrumentId: item.id, ticker: item.ticker, name: item.name, isin: item.isin, type: item.type, payDelayDays: 30, latestQuote: { priceEur: item.id === 1 ? '60.0000' : '90.0000', quoteDate: '2026-11-12', provider: 'YAHOO' } })));
       if (path === '/api/portfolios/1/saving-plan') return json(instruments.map(item => ({ instrumentId: item.id, ticker: item.ticker, name: item.name, isin: item.isin, type: item.type, yahooSymbol: item.ticker, defaultAmount: '100.00', defaultPrice: '50.0000', priceSource: 'Last purchase' })));

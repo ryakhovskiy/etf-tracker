@@ -56,7 +56,7 @@ func TestLegacyDatabaseMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version, err := provider.GetDBVersion(ctx); err != nil || version != 21 {
+	if version, err := provider.GetDBVersion(ctx); err != nil || version != 22 {
 		t.Fatalf("version=%d err=%v", version, err)
 	}
 	if applied, err := provider.Up(ctx); err != nil || len(applied) != 0 {
@@ -152,7 +152,7 @@ func TestForecastHorizonMigrationPreservesLegacySettings(t *testing.T) {
 		if _, err := provider.Up(ctx); err != nil {
 			t.Fatal(err)
 		}
-		checkVersion(21)
+		checkVersion(22)
 		got, err := s.ForecastSettings(ctx, "alice", p.ID)
 		horizon := 44
 		want := ForecastSettings{
@@ -234,9 +234,6 @@ func TestDedupePriceQuotesMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = provider.DownTo(ctx, 18); err != nil {
-		t.Fatal(err)
-	}
 	insert := func(inst int64, date, fetched string, price int64, prov string, fx, fxSource, qtime, prev any) int64 {
 		t.Helper()
 		res, err := s.db.Exec(`INSERT INTO price_quotes(instrument_id,price_eur_e4,orig_price_e4,orig_currency,fx_rate_e8,fx_rate_date,quote_date,fetched_at,provider,quote_time,fx_source,prev_close_e4,prev_fx_rate_e8,prev_close_date) VALUES(?,?,?,'USD',?,?,?,?,?,?,?,?,?,?)`,
@@ -283,7 +280,11 @@ func TestDedupePriceQuotesMigration(t *testing.T) {
 		return latest, sums
 	}
 	// Fetch times are compared as stored, so the newest row must be the very same row.
+	// Take both summaries on the current schema, which includes the portfolio order.
 	latestBefore, sumsBefore := snapshot()
+	if _, err := provider.DownTo(ctx, 18); err != nil {
+		t.Fatal(err)
+	}
 	if applied, err := provider.UpTo(ctx, 19); err != nil || len(applied) != 1 || applied[0].Source.Version != 19 {
 		t.Fatalf("applied=%v err=%v", applied, err)
 	}
@@ -313,10 +314,6 @@ func TestDedupePriceQuotesMigration(t *testing.T) {
 			t.Fatalf("row %d was deleted", id)
 		}
 	}
-	latestAfter, sumsAfter := snapshot()
-	if !reflect.DeepEqual(latestBefore, latestAfter) || !reflect.DeepEqual(sumsBefore, sumsAfter) {
-		t.Fatalf("latest quote or summaries changed:\n%+v\n%+v\n%+v\n%+v", latestBefore, latestAfter, sumsBefore, sumsAfter)
-	}
 	// Idempotent, and the Down is a documented no-op that leaves the data alone.
 	if _, err := provider.DownTo(ctx, 18); err != nil {
 		t.Fatal(err)
@@ -324,5 +321,12 @@ func TestDedupePriceQuotesMigration(t *testing.T) {
 	var n int
 	if err := s.db.QueryRow("SELECT COUNT(*) FROM price_quotes").Scan(&n); err != nil || n != len(kept) {
 		t.Fatalf("down changed rows: %d %v", n, err)
+	}
+	if _, err := provider.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	latestAfter, sumsAfter := snapshot()
+	if !reflect.DeepEqual(latestBefore, latestAfter) || !reflect.DeepEqual(sumsBefore, sumsAfter) {
+		t.Fatalf("latest quote or summaries changed:\n%+v\n%+v\n%+v\n%+v", latestBefore, latestAfter, sumsBefore, sumsAfter)
 	}
 }

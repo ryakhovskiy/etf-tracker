@@ -207,6 +207,18 @@ func (s *FXService) Rate(ctx context.Context, currency, date string) (*FXRate, e
 // without a usable publication are absent from the result. Dates after today
 // use the latest publication, so callers pass today for forecasts.
 func (s *FXService) RatesOn(ctx context.Context, currency string, dates []string) (map[string]*FXRate, error) {
+	out, err := s.RatesOnPartial(ctx, currency, dates)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// RatesOnPartial is RatesOn that keeps what it already has when the provider
+// fails: the error is returned together with the rates found in the store, so a
+// caller that can use some days is not left with none. Any other error (the store)
+// returns a nil map.
+func (s *FXService) RatesOnPartial(ctx context.Context, currency string, dates []string) (map[string]*FXRate, error) {
 	out := map[string]*FXRate{}
 	currency = MajorUnit(currency)
 	if currency == "EUR" || len(dates) == 0 {
@@ -269,10 +281,10 @@ func (s *FXService) RatesOn(ctx context.Context, currency string, dates []string
 	if newest == "" {
 		currencies, err := s.Provider.Currencies(ctx)
 		if err != nil {
-			return nil, err
+			return out, err
 		}
 		if !currencies[currency] {
-			return nil, ErrFXUnsupported
+			return out, ErrFXUnsupported
 		}
 	}
 	sort.Strings(missing)
@@ -280,7 +292,7 @@ func (s *FXService) RatesOn(ctx context.Context, currency string, dates []string
 	from, to := first.AddDate(0, 0, -10).Format("2006-01-02"), min(missing[len(missing)-1], today)
 	rates, err := s.Provider.Rates(ctx, currency, from, to)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
 	if err = s.Store.SaveFX(ctx, rates, s.ProviderKey, now); err != nil {
 		return nil, err

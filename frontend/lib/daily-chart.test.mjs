@@ -142,3 +142,66 @@ test('Without a current chart point, the daily series ends at the last close in 
     }
   }
 });
+
+const today = '2026-11-12';
+const yesterday = '2026-11-11';
+const withNewPosition = {
+  dates: [first, today],
+  series: [
+    { instrumentId: 7, name: 'Growth', values: ['100.00', '100.00'] },
+    { instrumentId: 8, name: 'Income', values: ['0.00', '30.00'] },
+  ],
+  totals: ['100.00', '130.00'],
+  investedTotals: ['90.00', '120.00'],
+  invested: '120.00',
+  current: null,
+};
+const closesThroughYesterday = {
+  items: [
+    { instrumentId: 7, from: first, points: points([first, '101.00'], [yesterday, '111.00']), purchases: points([first, '100.00']) },
+    { instrumentId: 8, from: today, points: [], purchases: points([today, '30.00']) },
+  ],
+};
+
+test('A position first bought today leaves the daily chart ending at yesterday’s close', () => {
+  for (const all of [false, true]) {
+    const got = chartData(withNewPosition, { all, daily: closesThroughYesterday });
+    assert.deepEqual(got.map(p => [p.date, p.isDaily, p.isCurrent, p.v8, p.total]), [
+      [date(first), true, false, '0.00', '101.00'],
+      [date(yesterday), true, false, '0.00', '111.00'],
+    ]);
+  }
+});
+
+test('A portfolio first bought today uses purchase prices until a daily point is available', () => {
+  const firstPurchaseToday = {
+    dates: [today], series: [{ ...withNewPosition.series[1], values: ['30.00'] }],
+    totals: ['30.00'], investedTotals: ['30.00'], invested: '30.00', current: null,
+  };
+  for (const all of [false, true]) {
+    const expected = chartData(firstPurchaseToday, { all });
+    for (const daily of [{ items: [closesThroughYesterday.items[1]] }, { items: [] }]) {
+      const got = chartData(firstPurchaseToday, { all, daily });
+      assert.deepEqual(got, expected);
+      assert.deepEqual(got.map(p => [p.date, Boolean(p.isDaily), p.total]), [[date(today), false, '30.00']]);
+    }
+  }
+});
+
+test('A quote can show the new position without adding a daily row for its purchase', () => {
+  const asOfTo = '2026-11-13';
+  const current = {
+    chartPoint: true, asOfTo, value: '150.00',
+    items: [{ instrumentId: 7, value: '115.00' }, { instrumentId: 8, value: '35.00' }],
+  };
+  for (const all of [false, true]) {
+    const got = chartData({ ...withNewPosition, current }, { all, daily: closesThroughYesterday });
+    assert.deepEqual(got.map(p => [p.date, Boolean(p.isDaily), p.isCurrent, p.total, p.c8]), [
+      [date(first), true, false, '101.00', null],
+      [date(yesterday), true, false, '111.00', 0],
+      [date(asOfTo), false, true, '150.00', 35],
+    ]);
+    assert.equal(got.at(-1).p8, undefined);
+    assert.equal(got.at(-1).pTotal, undefined);
+  }
+});

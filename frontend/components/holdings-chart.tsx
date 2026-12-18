@@ -42,7 +42,8 @@ type PlotPoint = ReturnType<typeof chartData>[number];
 export function holdingsPlotData(performance: Performance, end: number, mode: ChartMode = "split", daily: DailyValues | null = null, base: PlotPoint[] = chartData(performance, { all: mode === "all", daily })) {
  const points = [...base];
  const last = points.at(-1);
- if (last && end > Number(last.date)) points.push({ ...last, date: end, sourceDate: last.date, isBoundary: true });
+ // A daily line ends at its last close: without a current quote nothing is known after it.
+ if (last && !last.isDaily && end > Number(last.date)) points.push({ ...last, date: end, sourceDate: last.date, isBoundary: true });
  return points;
 }
 

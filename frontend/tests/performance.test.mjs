@@ -58,8 +58,13 @@ function selectionAPI(t,override=()=>undefined){
 const figureValue=label=>within(screen.getByLabelText('Portfolio figures')).getByText(label,{exact:true}).parentElement.querySelector('strong').textContent;
 
 const dailyFixture = { items: [
- { instrumentId: 1, from: '2026-11-01', points: [{ day: '2026-11-02', value: '800.00' }, { day: '2026-11-03', value: '105.00' }] },
+ { instrumentId: 1, from: '2026-10-01', points: [
+  { day: '2026-10-01', value: '101.00' }, { day: '2026-11-01', value: '115.00' },
+  { day: '2026-11-02', value: '800.00' }, { day: '2026-11-03', value: '105.00' },
+ ], purchases: [{ day: '2026-10-01', value: '100.00' }, { day: '2026-11-01', value: '110.00' }] },
+ { instrumentId: 2, from: '2026-10-01', points: [], purchases: [{ day: '2026-10-01', value: '100.00' }] },
 ] };
+const dailySwitch = () => screen.getByRole('checkbox', { name: 'Daily prices' });
 const dailyRequests = calls => calls.filter(({url}) => url.endsWith('/api/portfolios/1/daily-values'));
 
 test('dashboard figures render before daily values, and the legend filters without refetching them', async t => {
@@ -75,19 +80,82 @@ test('dashboard figures render before daily values, and the legend filters witho
  assert.equal(figureValue('Current value'), '220,00 €');
  assert.equal(figureValue('Total invested'), '200,00 €');
  assert.equal(dailyRequests(calls).length, 1);
+ assert.equal(dailySwitch().checked, true);
+ assert.equal(screen.getByTestId('daily-prices-status').textContent, 'Loading daily prices…');
+ assert.match(screen.getByRole('heading', { name: /^Holdings value at purchase prices/ }).textContent, /purchase prices/);
  assert.equal(screen.queryAllByTestId('daily-values-hint').length, 0);
 
  await act(async () => pending.resolve(json(dailyFixture)));
- await legend.findByText('Market value (daily closes, quotes)');
+ await legend.findByTestId('legend-purchase-mark');
  await waitFor(() => assert.ok(plotPath() && plotPath() !== originalPath));
  fireEvent.click(legend.getByRole('button', { name: 'SAP', exact: true }));
  await waitFor(() => assert.equal(figureValue('Total invested'), '100,00 €'));
  assert.equal(dailyRequests(calls).length, 1);
- assert.equal(legend.getByText('Market value (daily closes, quotes)').textContent, 'Market value (daily closes, quotes)');
+ assert.equal(legend.getByTestId('legend-purchase-mark').textContent, 'Purchase price');
+});
+
+test('a saved off switch prevents requests, and switching on updates the saved choice', async t => {
+ window.localStorage.setItem('holdings:chart-daily', 'off');
+ const calls = selectionAPI(t, url => url.endsWith('/daily-values') ? json(dailyFixture) : undefined);
+ const dashboard = () => render(React.createElement(Dashboard, { id: '1' }));
+ const first = dashboard();
+ await screen.findByRole('checkbox', { name: 'Daily prices' });
+ assert.equal(dailySwitch().checked, false);
+ assert.equal(dailyRequests(calls).length, 0);
+ assert.equal(screen.queryAllByTestId('daily-prices-status').length, 0);
+ fireEvent.click(dailySwitch());
+ await screen.findByTestId('legend-purchase-mark');
+ assert.equal(window.localStorage.getItem('holdings:chart-daily'), 'on');
+ assert.equal(dailyRequests(calls).length, 1);
+ fireEvent.click(dailySwitch());
+ assert.equal(window.localStorage.getItem('holdings:chart-daily'), 'off');
+ assert.equal(screen.queryAllByTestId('legend-purchase-mark').length, 0);
+ first.unmount();
+ dashboard();
+ await screen.findByRole('checkbox', { name: 'Daily prices' });
+ assert.equal(dailySwitch().checked, false);
+ assert.equal(dailyRequests(calls).length, 1);
+});
+
+test('blocked storage reads and writes leave the switch usable', async t => {
+ function blocked() { throw new dom.window.DOMException('Storage unavailable', 'SecurityError'); }
+ const storage = t.mock.getter(window, 'localStorage', blocked);
+ selectionAPI(t, url => url.endsWith('/daily-values') ? json(dailyFixture) : undefined);
+ try {
+  render(React.createElement(Dashboard, { id: '1' }));
+  await screen.findByTestId('legend-purchase-mark');
+  assert.equal(dailySwitch().checked, true);
+  fireEvent.click(dailySwitch());
+  assert.equal(dailySwitch().checked, false);
+  assert.equal(screen.queryAllByTestId('legend-purchase-mark').length, 0);
+ } finally { storage.mock.restore(); }
+});
+
+test('switching Daily prices back on shows the purchase chart until the new request finishes', async t => {
+ const replacement = Promise.withResolvers();
+ let visits = 0;
+ const calls = selectionAPI(t, url => {
+  if (!url.endsWith('/daily-values')) return undefined;
+  return ++visits === 1 ? json(dailyFixture) : replacement.promise;
+ });
+ render(React.createElement(Dashboard, { id: '1' }));
+ await screen.findByTestId('legend-purchase-mark');
+ fireEvent.click(dailySwitch());
+ fireEvent.click(dailySwitch());
+ await waitFor(() => assert.equal(dailyRequests(calls).length, 2));
+ assert.equal(screen.queryByTestId('daily-prices-status')?.textContent, 'Loading daily prices…');
+ assert.equal(screen.queryAllByTestId('legend-purchase-mark').length, 0);
+ await act(async () => replacement.resolve(json(dailyFixture)));
+ await screen.findByTestId('legend-purchase-mark');
 });
 
 test('daily requests start on the dashboard visit and run again after performance changes', async t => {
- const calls = selectionAPI(t, url => url.endsWith('/daily-values') ? json(dailyFixture) : undefined);
+ const revisit = Promise.withResolvers();
+ let visits = 0;
+ const calls = selectionAPI(t, url => {
+  if (!url.endsWith('/daily-values')) return undefined;
+  return ++visits === 2 ? revisit.promise : json(dailyFixture);
+ });
  function DashboardWithRefresh() {
   const {changed} = usePortfolioUpdates();
   return React.createElement(React.Fragment, null,
@@ -99,15 +167,19 @@ test('daily requests start on the dashboard visit and run again after performanc
  await screen.findByText('Current value (quotes)');
  assert.equal(dailyRequests(calls).length, 0);
  view.rerender(panels('dashboard'));
- await screen.findByText('Market value (daily closes, quotes)');
+ await screen.findByTestId('legend-purchase-mark');
  assert.equal(dailyRequests(calls).length, 1);
  await act(async () => view.rerender(panels('items')));
  assert.equal(dailyRequests(calls).length, 1);
  view.rerender(panels('dashboard'));
  await waitFor(() => assert.equal(dailyRequests(calls).length, 2));
+ assert.equal(screen.queryByTestId('daily-prices-status')?.textContent, 'Loading daily prices…');
+ assert.equal(screen.queryAllByTestId('legend-purchase-mark').length, 0);
+ await act(async () => revisit.resolve(json(dailyFixture)));
+ await screen.findByTestId('legend-purchase-mark');
  fireEvent.click(screen.getByRole('button', {name: 'Report portfolio change'}));
  await waitFor(() => assert.equal(dailyRequests(calls).length, 3));
- await screen.findByText('Market value (daily closes, quotes)');
+ await screen.findByTestId('legend-purchase-mark');
 });
 
 test('a selection with a current chart point uses the daily values already loaded for the portfolio', async t => {
@@ -116,8 +188,8 @@ test('a selection with a current chart point uses the daily values already loade
   items: [{...current.items[0], quoteDate: thursday}]};
  const calls = selectionAPI(t, url => {
   if (url.endsWith('/daily-values')) return json({items: [
-   {instrumentId: 1, from: monday, points: [{day: '2026-11-03', value: '115.00'}, {day: '2026-11-04', value: '116.00'}]},
-   {instrumentId: 2, from: friday, points: []},
+   {instrumentId: 1, from: monday, points: [{day: '2026-11-03', value: '115.00'}, {day: '2026-11-04', value: '116.00'}], purchases: [{day: monday, value: '110.00'}]},
+   {instrumentId: 2, from: friday, points: [], purchases: [{day: friday, value: '100.00'}]},
   ]});
   if (url.endsWith('/performance?instrumentIds=1')) return json({...appleSelection, dates: [monday],
    series: [{...appleSelection.series[0], values: ['110.00']}], totals: ['110.00'], investedTotals: ['100.00'], current: appleQuote});
@@ -128,10 +200,11 @@ test('a selection with a current chart point uses the daily values already loade
  render(React.createElement(Dashboard, {id: '1'}));
  const legend = within(await screen.findByRole('group', {name: 'Chart positions'}));
  await screen.findByText(/Quotes are older than your last transaction/);
- await waitFor(() => assert.equal(dailyRequests(calls).length, 1));
- assert.equal(legend.queryAllByText('Market value (daily closes, quotes)').length, 0);
+ await legend.findByTestId('legend-purchase-mark');
+ assert.equal(legend.queryAllByText('Current value (quotes)').length, 1);
  fireEvent.click(legend.getByRole('button', {name: 'SAP', exact: true}));
- await legend.findByText('Market value (daily closes, quotes)');
+ await waitFor(() => assert.equal(figureValue('Current value'), '120,00 €'));
+ assert.equal(legend.getByTestId('legend-purchase-mark').textContent, 'Purchase price');
  assert.equal(dailyRequests(calls).length, 1);
 });
 
@@ -145,42 +218,61 @@ test('changing the plot range or mode keeps daily points and gives each range it
  const throughQuote = holdingsPlotData(fullSelection, quoteDay, 'all', dailyFixture);
  assert.equal(throughQuote.at(-1).date, quoteDay);
  assert.ok(throughQuote.every(point => !point.isBoundary));
- assert.deepEqual(throughQuote.filter(point => point.isDaily).map(point => [point.currentTotal, point.invested]), [[900, 200], [205, 200]]);
+ assert.deepEqual(throughQuote.filter(point => point.isDaily).map(point => [point.totalValue, point.currentTotal, point.invested]), [
+  [201, null, 150], [215, null, 200], [900, null, 200], [205, 205, 200],
+ ]);
  const split = holdingsPlotData(fullSelection, quoteDay, 'split', dailyFixture);
  assert.deepEqual(split.filter(point => point.isDaily).map(point => [point.v1, point.v2, point.currentTotal]), [
+  ['101.00', '100.00', undefined], ['115.00', '100.00', undefined],
   ['800.00', '100.00', undefined], ['105.00', '100.00', undefined],
  ]);
  assert.equal(extended.at(-1).date, nextDay);
 });
 
+test('with no current quote the daily line ends on the last available close', () => {
+ const end = Date.parse('2026-11-06T00:00:00Z');
+ const lastClose = Date.parse('2026-11-03T00:00:00Z');
+ for (const mode of ['all', 'split']) {
+  const plotted = holdingsPlotData({ ...fullSelection, current: null }, end, mode, dailyFixture);
+  assert.equal(plotted.at(-1).date, lastClose);
+ }
+});
+
 test('daily-value failures and malformed responses show a hint while retaining the current quote', async t => {
  for (const [name, result] of [
   ['failed request', () => json({error: {code: 'INTERNAL_ERROR', message: 'Unavailable.'}}, 500)],
-  ['malformed response', () => json({items: null})],
+  ['malformed response', () => json({items: [{instrumentId: 1, from: '2026-10-01', points: []}]})],
   ['partial response', () => json({...dailyFixture, warning: 'YAHOO_UNAVAILABLE'})],
  ]) {
   await t.test(name, async subtest => {
    selectionAPI(subtest, url => url.endsWith('/daily-values') ? result() : undefined);
    const view = render(React.createElement(Dashboard, { id: '1' }));
    try {
-    assert.match((await screen.findByTestId('daily-values-hint')).textContent, /Daily values could not be loaded completely/);
+    const hint = await screen.findByTestId('daily-values-hint');
+    const partial = name === 'partial response';
+    assert.equal(hint.textContent, partial
+     ? 'Daily prices could not be loaded completely. Positions without closes are shown at their purchase price.'
+     : 'Daily prices could not be loaded. Showing purchase prices.');
     assert.equal(figureValue('Current value'), '220,00 €');
-    const expected = name === 'partial response' ? 'Market value (daily closes, quotes)' : 'Current value (quotes)';
-    assert.equal(screen.getByText(expected).textContent, expected);
+    assert.equal(screen.queryAllByTestId('legend-purchase-mark').length, Number(partial));
+    assert.equal(screen.getByText('Current value (quotes)').textContent, 'Current value (quotes)');
    } finally { view.unmount(); }
   });
  }
 });
 
-test('daily tooltips show date and closes in Split and total and invested in All', () => {
- const point = { performance: fullSelection, date: Date.parse('2026-11-03T00:00:00Z'), current: false, total: '205.00', dailyValues: {1: '105.00', 2: '100.00'} };
+test('purchase-day tooltips show close and purchase values in Split and both totals with invested in All', () => {
+ const point = { performance: fullSelection, date: Date.parse('2026-11-01T00:00:00Z'), current: false, total: '215.00',
+  daily: { values: {1: '115.00', 2: '100.00'}, purchases: {1: '110.00'}, purchaseTotal: '210.00', invested: '200.00' } };
  const view = render(React.createElement(HoldingsTooltip, { ...point, mode: 'split' }));
  assert.equal(screen.getByTestId('daily-close-label').textContent, 'Market value at the daily close');
- assert.equal(screen.getByText('03.11.2026').textContent, '03.11.2026');
- assert.match(screen.getByText(/Apple:/).textContent, /105,00/);
+ assert.equal(screen.getByText('01.11.2026').textContent, '01.11.2026');
+ assert.match(screen.getByText(/Apple:/).textContent, /115,00/);
  assert.match(screen.getByText(/SAP:/).textContent, /100,00/);
+ assert.deepEqual(screen.getAllByTestId('daily-purchase-value').map(el => el.textContent.trim()), ['· bought at purchase price 110,00 €']);
  view.rerender(React.createElement(HoldingsTooltip, { ...point, mode: 'all' }));
- assert.match(screen.getByText(/Total:/).textContent, /205,00/);
+ assert.match(screen.getByText(/Total:/).textContent, /215,00/);
+ assert.match(screen.getByTestId('daily-purchase-total').textContent, /210,00/);
  assert.match(screen.getByText(/Invested:/).textContent, /200,00/);
  view.rerender(React.createElement(HoldingsTooltip, { performance: fullSelection, date: Date.parse('2026-11-04T00:00:00Z'), current: true, total: '220.00', mode: 'all' }));
  assert.equal(screen.queryAllByTestId('daily-close-label').length, 0);

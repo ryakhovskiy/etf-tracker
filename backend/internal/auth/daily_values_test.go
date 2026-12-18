@@ -22,6 +22,7 @@ type dailyItemFixture struct {
 	InstrumentID int64        `json:"instrumentId"`
 	From         string       `json:"from"`
 	Points       []dailyPoint `json:"points"`
+	Purchases    []dailyPoint `json:"purchases"`
 }
 
 type dailyPoint struct {
@@ -53,7 +54,7 @@ func checkDailyValues(t *testing.T, got dailyValuesFixture, warning string, want
 	}
 }
 
-func TestDailyValuesUseEachPositionsLastPurchaseAndListingCurrency(t *testing.T) {
+func TestDailyValuesUseEachPositionsFirstPurchaseAndListingCurrency(t *testing.T) {
 	e := chartSetup(t)
 	ctx := t.Context()
 	const user = "google-user-1"
@@ -86,27 +87,62 @@ func TestDailyValuesUseEachPositionsLastPurchaseAndListingCurrency(t *testing.T)
 	}, chartNow)
 
 	want := []dailyItemFixture{
-		{1, "2026-11-23", []dailyPoint{{"2026-11-24", "1.00"}, {chartTarget, "1.01"}}},
-		{7, "2026-11-24", []dailyPoint{{chartTarget, "1.13"}}},                            // 100p × 1.125 GBP/EUR ÷ 100 = €1.125
-		{18, "2026-11-23", []dailyPoint{{"2026-11-24", "11.55"}, {chartTarget, "11.56"}}}, // 1.25 units × $10 × each day's FX rate
+		{1, "2026-11-23", []dailyPoint{{"2026-11-23", "99.00"}, {"2026-11-24", "1.00"}, {chartTarget, "1.01"}},
+			[]dailyPoint{{"2026-11-23", "10.00"}}},
+		{7, "2026-11-24", []dailyPoint{{"2026-11-24", "10.00"}, {chartTarget, "1.13"}}, // 100p × 1.125 GBP/EUR ÷ 100 = €1.125
+			[]dailyPoint{{"2026-11-24", "10.00"}}},
+		{18, "2026-11-18", []dailyPoint{{"2026-11-18", "5.00"}, {"2026-11-23", "114.22"}, {"2026-11-24", "11.55"}, {chartTarget, "11.56"}},
+			[]dailyPoint{{"2026-11-18", "5.00"}, {"2026-11-23", "12.50"}}},
 	}
 	checkDailyValues(t, readDailyValues(t, e, e.pid), "", want...)
 	checkDailyValues(t, readDailyValues(t, e, e.pid), "", want...)
-	checkDailyValues(t, readDailyValues(t, e, second), "", dailyItemFixture{18, chartToday, []dailyPoint{}})
+	checkDailyValues(t, readDailyValues(t, e, second), "", dailyItemFixture{18, chartToday, []dailyPoint{}, []dailyPoint{{chartToday, "20.00"}}})
 	if got := e.y.calls(); got != 2 {
 		t.Fatalf("Yahoo chart calls = %d, want one per instrument with missing history", got)
 	}
 }
 
+func TestDailyValuesUsesEndOfDayUnitsAndWeightedPurchasePrices(t *testing.T) {
+	e := chartSetup(t)
+	const user = "google-user-1"
+	const friday, saturday, monday, tuesday = "2026-11-20", "2026-11-21", "2026-11-23", "2026-11-24"
+	chartBuy(t, e.h, user, e.pid, 18, saturday, "1", "25.02", "25.02")
+	chartBuy(t, e.h, user, e.pid, 18, saturday, "3", "31.00", "93.00")
+	chartBuy(t, e.h, user, e.pid, 18, friday, "1", "12.00", "12.00")
+	chartBuy(t, e.h, user, e.pid, 18, tuesday, "1", "10.00", "10.00")
+	chartBuy(t, e.h, user, e.pid, 18, chartToday, "2", "15.00", "30.00")
+	e.seedHistory(t, 18, "EUR", []marketdata.YahooPoint{
+		{Day: friday, Close: "20.0000"},
+		{Day: monday, Close: "26.0000"},
+		{Day: tuesday, Close: "26.0025"},
+		{Day: chartTarget, Close: "27.0000"},
+		{Day: chartToday, Close: "99.0000"},
+	}, chartNow)
+
+	checkDailyValues(t, readDailyValues(t, e, e.pid), "", dailyItemFixture{
+		InstrumentID: 18,
+		From:         friday,
+		Points: []dailyPoint{
+			{friday, "20.00"}, {saturday, "100.00"}, {monday, "130.00"}, {tuesday, "156.02"}, {chartTarget, "162.00"},
+		},
+		Purchases: []dailyPoint{
+			{friday, "12.00"}, {saturday, "147.53"}, {tuesday, "60.00"}, {chartToday, "120.00"},
+		},
+	})
+}
+
 func TestDailyValuesMissingFXDayKeepsConvertibleCloses(t *testing.T) {
 	e := chartSetup(t)
 	chartBuy(t, e.h, "google-user-1", e.pid, 18, "2026-11-23", "2", "10.00", "20.00")
-	e.seedHistory(t, 18, "USD", []marketdata.YahooPoint{{Day: "2026-11-24", Close: "10.0000"}, {Day: chartTarget, Close: "10.0000"}}, chartNow)
+	e.seedHistory(t, 18, "USD", []marketdata.YahooPoint{
+		{Day: "2026-11-23", Close: "11.0000"}, {Day: "2026-11-24", Close: "10.0000"}, {Day: chartTarget, Close: "10.0000"},
+	}, chartNow)
 	e.fx.missing = true
 	if err := e.h.store.SaveFX(t.Context(), []marketdata.FXRate{{Date: chartTarget, Base: "USD", Quote: "EUR", Rate: 92500000}}, e.h.fx.ProviderKey, chartNow); err != nil {
 		t.Fatal(err)
 	}
-	checkDailyValues(t, readDailyValues(t, e, e.pid), "FX_UNAVAILABLE", dailyItemFixture{18, "2026-11-23", []dailyPoint{{chartTarget, "18.50"}}})
+	checkDailyValues(t, readDailyValues(t, e, e.pid), "FX_UNAVAILABLE", dailyItemFixture{18, "2026-11-23",
+		[]dailyPoint{{"2026-11-23", "20.00"}, {chartTarget, "18.50"}}, []dailyPoint{{"2026-11-23", "20.00"}}})
 	if got := e.y.calls(); got != 0 {
 		t.Fatalf("Yahoo chart calls = %d for stored closes", got)
 	}
@@ -136,7 +172,8 @@ func TestDailyValuesYahooFailureRetainsStoredHistory(t *testing.T) {
 	chartBuy(t, e.h, "google-user-1", e.pid, 18, "2026-11-23", "2", "10.00", "20.00")
 	e.seedHistory(t, 18, "EUR", []marketdata.YahooPoint{{Day: "2026-11-24", Close: "10.0050"}}, chartNow)
 	e.y.fail = http.StatusTooManyRequests
-	checkDailyValues(t, readDailyValues(t, e, e.pid), "YAHOO_LIMIT_REACHED", dailyItemFixture{18, "2026-11-23", []dailyPoint{{"2026-11-24", "20.01"}}})
+	checkDailyValues(t, readDailyValues(t, e, e.pid), "YAHOO_LIMIT_REACHED", dailyItemFixture{18, "2026-11-23",
+		[]dailyPoint{{"2026-11-23", "20.00"}, {"2026-11-24", "20.01"}}, []dailyPoint{{"2026-11-23", "20.00"}}})
 	if got := e.y.calls(); got != 1 {
 		t.Fatalf("Yahoo chart calls = %d, want one for incomplete stored history", got)
 	}
@@ -149,7 +186,7 @@ func TestDailyValuesWeekendOnlyRangeReusesStoredClosesAndYahooResults(t *testing
 		{Day: sunday, Close: "10.0050"},
 		{Day: monday, Close: "99.0000"},
 	}
-	sundayValue := []dailyPoint{{sunday, "20.01"}}
+	weekendValues := []dailyPoint{{saturday, "198.00"}, {sunday, "20.01"}}
 	for _, tc := range []struct {
 		name       string
 		stored     []marketdata.YahooPoint
@@ -157,9 +194,9 @@ func TestDailyValuesWeekendOnlyRangeReusesStoredClosesAndYahooResults(t *testing
 		points     []dailyPoint
 		yahooCalls int
 	}{
-		{name: "stored Sunday close", stored: closes, points: sundayValue},
-		{name: "Sunday close from Yahoo", yahoo: closes, points: sundayValue, yahooCalls: 1},
-		{name: "Yahoo succeeds without a close", points: []dailyPoint{}, yahooCalls: 1},
+		{name: "stored weekend closes", stored: closes, points: weekendValues},
+		{name: "weekend closes from Yahoo", yahoo: closes, points: weekendValues, yahooCalls: 1},
+		{name: "Yahoo succeeds without a close", points: []dailyPoint{{saturday, "20.00"}}, yahooCalls: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := chartSetup(t)
@@ -170,7 +207,7 @@ func TestDailyValuesWeekendOnlyRangeReusesStoredClosesAndYahooResults(t *testing
 			e.y.series["VHYD.L"] = chartSeries{"EUR", tc.yahoo}
 			e.seedHistory(t, 18, "EUR", tc.stored, now)
 			for visit := 1; visit <= 2; visit++ {
-				checkDailyValues(t, readDailyValues(t, e, e.pid), "", dailyItemFixture{18, saturday, tc.points})
+				checkDailyValues(t, readDailyValues(t, e, e.pid), "", dailyItemFixture{18, saturday, tc.points, []dailyPoint{{saturday, "20.00"}}})
 				if got := e.y.calls(); got != tc.yahooCalls {
 					t.Fatalf("visit %d: Yahoo chart calls = %d, want %d", visit, got, tc.yahooCalls)
 				}
@@ -224,7 +261,8 @@ func TestDailyValuesEmptyNoListingAndOwnerScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	chartBuy(t, e.h, user, e.pid, unlisted.ID, "2026-11-23", "1", "10.00", "10.00")
-	checkDailyValues(t, readDailyValues(t, e, e.pid), "YAHOO_UNAVAILABLE", dailyItemFixture{unlisted.ID, "2026-11-23", []dailyPoint{}})
+	purchase := []dailyPoint{{"2026-11-23", "10.00"}}
+	checkDailyValues(t, readDailyValues(t, e, e.pid), "YAHOO_UNAVAILABLE", dailyItemFixture{unlisted.ID, "2026-11-23", purchase, purchase})
 	other := loginAs(t, e.h, e.handler, "other")
 	for _, tc := range []struct {
 		cookies []*http.Cookie

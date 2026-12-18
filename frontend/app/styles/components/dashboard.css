@@ -132,6 +132,15 @@ html[data-theme^="tech-"] .chart-legend i { border-radius: 2px; }
 
 /* All | Split switch above the chart. aria-pressed marks the active mode; the focus ring comes from the global :focus-visible rule. */
 .chart-mode { display: inline-flex; gap: 6px; margin-bottom: 12px; }
+/* The All | Split control and the "Daily prices" switch share one row. */
+.chart-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 12px; }
+.chart-controls .chart-mode { margin-bottom: 0; }
+.chart-daily { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-size: 13px; cursor: pointer; }
+.chart-daily input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+.chart-daily:has(input:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: var(--radius-sm); }
+/* Purchase-price marks: hollow rings, so they read as marks on top of the closing-price line. */
+.chart-legend i.purchase-mark-legend, .chart-tooltip i.purchase-mark-swatch { width: 10px; height: 10px; border-radius: 50%; border: 2.5px solid var(--text); background: var(--surface); box-sizing: border-box; }
+html[data-theme^="tech-"] .chart-legend i.purchase-mark-legend { border-radius: 50%; }
 .chart-mode button { min-width: 64px; padding: 0 14px; font-size: 13px; background: var(--surface-sunken); border-color: var(--border); }
 .chart-mode button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 .chart-legend button {

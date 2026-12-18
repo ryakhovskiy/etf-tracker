@@ -10,6 +10,10 @@ export type ChartMode = "all" | "split";
 export const defaultChartMode: ChartMode = "all";
 export const chartModeStorageKey = "holdings:chart-mode";
 export const parseChartMode = (value: string | null): ChartMode | null => value === "all" || value === "split" ? value : null;
+/** "Daily prices" switch: the whole chart from daily closes (default) or from purchase prices only. */
+export const defaultChartDaily = true;
+export const chartDailyStorageKey = "holdings:chart-daily";
+export const parseChartDaily = (value: string | null): boolean | null => value === "on" ? true : value === "off" ? false : null;
 
 export function parseChartPreset(value: string | null): ChartPreset | null {
  return value === "max" ? "max" : chartPeriods.find(months => String(months) === value) ?? null;

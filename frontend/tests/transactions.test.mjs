@@ -46,7 +46,7 @@ for(const action of ['Skip','Commit anyway'])test(`duplicate dialog ${action} re
  mount();fireEvent.click(await screen.findByRole('button',{name:'Commit transaction'}));fireEvent.click(await screen.findByRole('button',{name:action}));await waitFor(()=>assert.equal(posts.length,2));
  if(action==='Skip')assert.deepEqual(posts[1].lines.map(l=>l.instrumentId),[2]);else{assert.equal(posts[1].force,true);assert.equal(posts[1].lines.length,2);}
 });
-const performance={dates:['2025-01-01','2025-01-02','2025-03-01'],series:[{instrumentId:1,name:'Apple',values:['10.00','20.00','30.00']}],totals:['10.00','20.00','30.00'],invested:'20.00'};
+const performance={dates:['2025-01-01','2025-01-02','2025-03-01'],series:[{instrumentId:1,name:'Apple',values:['10.00','20.00','30.00']}],totals:['10.00','20.00','30.00'],investedTotals:['10.00','15.00','20.00'],invested:'20.00'};
 test('chart uses timestamps with unequal gaps and declares stacked time axes',()=>{
  const points=chartData(performance);assert.equal(points[1].date-points[0].date,86400000);assert.equal(points[2].date-points[1].date,58*86400000);
  // Inspect Recharts component props without depending on browser layout internals.
@@ -150,6 +150,7 @@ const txLine = { id: 1, transactionId: 1, instrumentId: 1, date: '2025-01-01', t
 function workspaceFetch(url) {
  if (url.includes('/saving-plan')) return json([item]);
  if (url.includes('/performance')) return json(performance);
+ if (url.endsWith('/daily-values')) return json({ items: [] });
  if (url.includes('/transactions?')) return json({ lines: [txLine], total: 51, page: url.endsWith('2') ? 2 : 1 });
  if (url.includes('/search')) return json([{ id: 2, ticker: 'MSFT', name: 'Microsoft', type: 'STOCK', isin: 'TEST', wkn: null, inPortfolio: false }]);
  if (url.endsWith('/items')) return json([{ instrumentId: 1, ticker: 'AAPL', isin: 'US0378331005', name: 'Apple', type: 'STOCK', latestQuote: null, payDelayDays: 0 }]);
@@ -157,7 +158,7 @@ function workspaceFetch(url) {
 }
 const panelView = (activeTab, router = { push() {} }) => React.createElement(AppRouterContext.Provider, { value: router }, React.createElement(PortfolioPanels, { portfolio, activeTab }));
 
-test('switching panels preserves DOM, pagination, form edits, item selection and makes no new data requests', async t => {
+test('switching panels preserves DOM, pagination, form edits and items, refreshing only daily prices on a Dashboard revisit', async t => {
  const requests = [];
  t.mock.method(globalThis, 'fetch', async url => { requests.push(url); return workspaceFetch(url); });
  const view = render(panelView('dashboard'));
@@ -175,17 +176,18 @@ test('switching panels preserves DOM, pagination, form edits, item selection and
  fireEvent.click(await within(items).findByRole('option', { name: /MSFT/ }));
  view.rerender(panelView('transactions'));
  fireEvent.change(within(transactions).getByLabelText('AAPL amount'), { target: { value: '75' } });
- const requestCount = requests.length;
+ const beforeRevisit = requests.length;
  view.rerender(panelView('dashboard'));
  assert.ok(dashboard.querySelector('.chart-card') === chart);
  assert.ok(within(dashboard).getByText('Page 2 of 2'));
  assert.equal(dashboard.hidden, false); assert.equal(transactions.hidden, true);
+ await waitFor(() => assert.deepEqual(requests.slice(beforeRevisit).map(url => new URL(url, 'http://localhost').pathname),
+  ['/api/portfolios/1/daily-values']));
  view.rerender(panelView('transactions'));
  assert.equal(within(transactions).getByLabelText('AAPL amount').value, '75');
  view.rerender(panelView('items'));
  assert.equal(within(items).getByRole('combobox').value, 'microsoft');
  assert.ok(within(items).getByRole('button', { name: 'Remove MSFT from selection' }));
- assert.equal(requests.length, requestCount);
 });
 
 test('committing refreshes the mounted dashboard and displays its success message on return', async t => {

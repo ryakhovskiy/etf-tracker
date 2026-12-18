@@ -82,16 +82,18 @@ export function captureBrowserErrors(page) {
 export async function assertDashboardChartModes(page, label) {
   const mode = page.getByRole('group', { name: 'Chart mode', exact: true });
   const plot = page.getByRole('group', { name: 'Holdings chart', exact: true });
+  const displayedLines = plot.locator('path.recharts-line-curve:not([stroke="none"])');
   await expect(mode.getByRole('button', { name: 'All', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(plot.locator('path.recharts-area-area')).toHaveCount(2);
-  await expect(plot.locator('path.recharts-line-curve')).toBeVisible();
+  await expect(displayedLines).toHaveAttribute('name', 'Invested');
+  await expect(displayedLines).toBeVisible();
   const split = mode.getByRole('button', { name: 'Split', exact: true });
   await split.focus();
   await expect(split).toBeFocused();
   await split.press('Enter');
   await expect(split).toHaveAttribute('aria-pressed', 'true');
   await expect(plot.locator('path.recharts-area-area')).toHaveCount(4);
-  await expect(plot.locator('path.recharts-line-curve')).toHaveCount(0);
+  await expect(displayedLines).toHaveCount(0);
   await assertNoOverflow(page, `${label}/Split`);
 }
 

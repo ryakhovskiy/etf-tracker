@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { mockAPI, portfolio, themes } from './fixtures.mjs';
-import { assertDashboardChartModes, assertNoOverflow, captureBrowserErrors, ready } from './helpers.mjs';
+import { mockAPI, performance, portfolio, themes } from './fixtures.mjs';
+import { assertNoOverflow, captureBrowserErrors, ready } from './helpers.mjs';
 import { summaryPortfolios } from '../tests/fixtures/portfolio-summary.mjs';
 
 const cards = page => page.getByTestId('portfolio-card');
@@ -9,10 +9,23 @@ const order = page => cards(page).evaluateAll(elements => elements.map(element =
 const expectOrder = (page, ids) => expect.poll(() => order(page)).toEqual(ids);
 const position = box => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
 const getReading = page => page.getByTestId('daily-close-label');
-const closes = { items: [
-  { instrumentId: 1, from: '2026-11-02', points: [{ day: '2026-11-03', value: '150.50' }, { day: '2026-11-05', value: '105.00' }] },
-  { instrumentId: 2, from: '2026-11-02', points: [{ day: '2026-11-04', value: '93.00' }, { day: '2026-11-05', value: '100.00' }] },
-] };
+const purchaseCloses = [
+  ['99.00', '104.00', '112.00'],
+  ['102.00', '96.00', '91.00'],
+];
+const interveningCloses = [
+  [{ day: '2026-11-03', value: '150.50' }, { day: '2026-11-05', value: '105.00' }],
+  [{ day: '2026-11-04', value: '93.00' }, { day: '2026-11-05', value: '100.00' }],
+];
+const closes = { items: performance.series.map((series, index) => ({
+  instrumentId: series.instrumentId,
+  from: performance.dates[0],
+  points: [
+    ...performance.dates.map((day, i) => ({ day, value: purchaseCloses[index][i] })),
+    ...interveningCloses[index],
+  ],
+  purchases: performance.dates.map((day, i) => ({ day, value: series.values[i] })),
+})) };
 
 async function mockOrder(page) {
   let ordered = [...summaryPortfolios];
@@ -99,6 +112,9 @@ for (const theme of themes) {
     await link.focus();
     await page.keyboard.press('Space');
     await expect(page.getByText('Picked up portfolio Income. Position 1 of 3.')).toBeAttached();
+    await expect(page.locator('.portfolio-card.is-lifted')).toBeVisible();
+    // dnd-kit attaches the keyboard sensor in the next task after announcing pickup.
+    await page.evaluate(() => new Promise(resolve => setTimeout(() => requestAnimationFrame(resolve), 0)));
     await page.keyboard.press(page.viewportSize().width < 640 ? 'ArrowDown' : 'ArrowRight');
     await expect(page.getByText('Moved Income to position 2 of 3.')).toBeAttached();
     await page.keyboard.press('Space');
@@ -113,7 +129,7 @@ for (const theme of themes) {
     expect(errors).toEqual([]);
   });
 
-  test(`${theme} daily market values and final quote appear in both chart modes`, async ({ page }) => {
+  test(`${theme} Daily prices switches both chart modes between closes with marks and purchase prices`, async ({ page }) => {
     await setTheme(page, theme);
     const unexpected = await mockAPI(page);
     const errors = captureBrowserErrors(page);
@@ -124,35 +140,98 @@ for (const theme of themes) {
     });
     await page.goto('/portfolios/1/dashboard');
     await ready(page, 'dashboard');
-    await expect(page.getByText('Market value (daily closes, quotes)')).toBeVisible();
-    await assertNoOverflow(page, `${theme} chart All`);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    const toggle = page.getByRole('checkbox', { name: 'Daily prices' });
     const plot = page.getByRole('group', { name: 'Holdings chart' });
     const chart = plot.locator('.recharts-surface').first();
     const tooltip = plot.locator('.chart-tooltip');
-    const firstClose = async () => {
-      await chart.focus();
-      for (let i = 0; i < 3; i++) await chart.press('ArrowRight');
-      await expect(getReading(page)).toHaveText('Market value at the daily close');
-      await expect(tooltip).toContainText('03.11.2026');
+    const marks = plot.locator('circle.purchase-mark');
+    const mode = page.getByRole('group', { name: 'Chart mode' });
+    const selectMode = async name => {
+      const button = mode.getByRole('button', { name, exact: true });
+      await button.press('Enter');
+      await expect(button).toHaveAttribute('aria-pressed', 'true');
     };
-    await firstClose();
-    await expect(tooltip).toContainText(/Total:\s*240,50/);
+    const quoteDots = plot.locator('circle.current-value-dot');
+    const purchaseDay = async () => {
+      await chart.focus();
+      // Start from the first chart point regardless of the previous tooltip selection.
+      for (let i = 0; i < 9; i++) await chart.press('ArrowLeft');
+      for (let i = 0; i < 2; i++) await chart.press('ArrowRight');
+      await expect(tooltip).toContainText('02.11.2026');
+    };
+
+    await expect(toggle).toBeChecked();
+    await expect(page.getByTestId('legend-purchase-mark')).toHaveText('Purchase price');
+    await expect(mode.getByRole('button', { name: 'All', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(marks).toHaveCount(3);
+    await expect(marks.last()).toBeVisible();
+    await expect(quoteDots).toHaveCount(1);
+    await assertNoOverflow(page, `${theme} All with daily prices`);
+    await purchaseDay();
+    await expect(getReading(page)).toHaveText('Market value at the daily close');
+    await expect(tooltip).toContainText(/Total:\s*203,00/);
     await expect(tooltip).toContainText(/Invested:\s*200,00/);
-    await expect(plot.locator('circle.current-value-dot')).toHaveCount(1);
-    await assertDashboardChartModes(page, theme);
-    await firstClose();
+    await expect(tooltip.getByTestId('daily-purchase-total')).toContainText('200,00');
+
+    await selectMode('Split');
+    await expect(marks).toHaveCount(6);
+    await expect(quoteDots).toHaveCount(2);
+    await assertNoOverflow(page, `${theme} Split with daily prices`);
+    const legend = page.getByRole('group', { name: 'Chart positions' });
+    const markStyles = await marks.evaluateAll(elements => elements.map(mark => {
+      const style = getComputedStyle(mark);
+      return { stroke: style.stroke, fill: style.fill };
+    }));
+    const legendColors = await legend.locator('button i').evaluateAll(elements => elements.map(swatch => getComputedStyle(swatch).backgroundColor));
+    expect(new Set(markStyles.map(style => style.stroke))).toEqual(new Set(legendColors));
+    expect(markStyles.every(style => style.stroke !== style.fill)).toBe(true);
+    await purchaseDay();
+    await expect(tooltip).toContainText(/HSBC MSCI World UCITS ETF.*112,00/);
+    await expect(tooltip).toContainText(/Apple Inc.:\s*91,00/);
+    await expect(tooltip.getByTestId('daily-purchase-value')).toHaveText([
+      /bought at purchase price 110,00/, /bought at purchase price 90,00/,
+    ]);
+    await chart.press('ArrowRight');
+    await expect(tooltip).toContainText('03.11.2026');
     await expect(tooltip).toContainText(/HSBC MSCI World UCITS ETF.*150,50/);
-    await expect(tooltip).toContainText(/Apple Inc.:\s*90,00/);
+    await expect(tooltip).toContainText(/Apple Inc.:\s*91,00/);
     for (let i = 0; i < 3; i++) await chart.press('ArrowRight');
     await expect(tooltip).toContainText(/Current value · quotes as of.*12\.11\.2026/);
     await expect(getReading(page)).toHaveCount(0);
     await expect(plot.getByText('Current', { exact: true })).toBeVisible();
-    await expect(plot.locator('circle.current-value-dot')).toHaveCount(2);
-    const legend = page.getByRole('group', { name: 'Chart positions' });
+
     const apple = legend.getByRole('button', { name: 'Apple Inc.' });
     await apple.press('Enter');
     await expect(apple).toHaveAttribute('aria-pressed', 'false');
-    await expect(plot.locator('circle.current-value-dot')).toHaveCount(1);
+    await expect(quoteDots).toHaveCount(1);
+    await expect(marks).toHaveCount(3);
+    expect(dailyRequests).toBe(1);
+    await apple.press('Enter');
+    await expect(quoteDots).toHaveCount(2);
+
+    await toggle.press('Space');
+    await expect(toggle).not.toBeChecked();
+    await expect(marks).toHaveCount(0);
+    await expect(page.getByTestId('legend-purchase-mark')).toHaveCount(0);
+    await expect(quoteDots).toHaveCount(2);
+    await assertNoOverflow(page, `${theme} Split with purchase prices`);
+    await purchaseDay();
+    await expect(getReading(page)).toHaveCount(0);
+    await expect(tooltip).toContainText(/HSBC MSCI World UCITS ETF.*110,00/);
+    await expect(tooltip).toContainText(/Apple Inc.:\s*90,00/);
+
+    await selectMode('All');
+    await expect(marks).toHaveCount(0);
+    await expect(quoteDots).toHaveCount(1);
+    await assertNoOverflow(page, `${theme} All with purchase prices`);
+    await purchaseDay();
+    await expect(tooltip).toContainText(/Total:\s*200,00/);
+    await expect(tooltip).toContainText(/Invested:\s*200,00/);
+    await expect(tooltip.getByTestId('daily-purchase-total')).toHaveCount(0);
+    await page.reload();
+    await ready(page, 'dashboard');
+    await expect(toggle).not.toBeChecked();
     expect(dailyRequests).toBe(1);
     expect(unexpected).toEqual([]);
     expect(errors).toEqual([]);

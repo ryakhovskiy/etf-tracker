@@ -59,10 +59,14 @@ const dailyTipOf = (performance: Performance, point: Record<string, unknown>): D
 } : undefined;
 const tooltipFor = (performance: Performance, domain: ChartRange, dragging: boolean, mode: ChartMode) =>
  <Tooltip active={dragging ? false : undefined} content={({ active, payload, label }) => active && payload?.length && Number(label) >= domain[0] && Number(label) <= domain[1] ? <HoldingsTooltip performance={performance} date={Number(payload[0].payload.sourceDate ?? label)} current={!!payload[0].payload.isCurrent} total={String(payload[0].payload.total)} mode={mode} daily={dailyTipOf(performance, payload[0].payload)}/> : null}/>;
-/** A ringed dot at a purchase-price value: hollow, in the position's colour (or the text colour for the total), never on the boundary copy of the last point. */
+/**
+ * A ringed dot at a purchase-price value: hollow, in the position's colour (or the text colour for the total), never on
+ * the boundary copy of the last point. Recharts calls this for every point of the series, so the many points without a
+ * mark return null instead of an empty element.
+ */
 const markDot = (key: string, color: string) => (props: { cx?: number; cy?: number; key?: Key | null; payload?: Record<string, unknown> }) =>
  props.payload && props.payload[key] != null && !props.payload.isBoundary && props.cx !== undefined && props.cy !== undefined
-  ? <circle className="purchase-mark" key={props.key ?? undefined} cx={props.cx} cy={props.cy} r={5} stroke={color} strokeWidth={2.5} fill="var(--surface)"/> : <g key={props.key ?? undefined}/>;
+  ? <circle className="purchase-mark" key={props.key ?? undefined} cx={props.cx} cy={props.cy} r={5} stroke={color} strokeWidth={2.5} fill="var(--surface)"/> : null;
 const currentLineFor = (performance: Performance, domain: ChartRange) => {
  const current = performance.current;
  const at = current ? Date.parse(`${current.asOfTo}T00:00:00Z`) : 0;
@@ -78,7 +82,7 @@ function AllHoldingsPlot({ performance, domain, dragging, daily, getPoints }: { 
    <YAxis width="auto" tickFormatter={axisEuro}/>
    {tooltipFor(performance, domain, dragging, "all")}
    {currentLineFor(performance, domain)}
-   {current?.chartPoint && <Area dataKey="currentTotal" name="Current value (quotes)" type="linear" stroke="var(--chart-all)" strokeDasharray="6 4" fill="var(--chart-all)" fillOpacity={0.2} isAnimationActive={false} dot={props => props.payload.isCurrent && !props.payload.isBoundary ? <circle className="current-value-dot" key={props.key} cx={props.cx} cy={props.cy} r={4} stroke="var(--chart-all)" fill="var(--surface)"/> : <g key={props.key}/>}/>}
+   {current?.chartPoint && <Area dataKey="currentTotal" name="Current value (quotes)" type="linear" stroke="var(--chart-all)" strokeDasharray="6 4" fill="var(--chart-all)" fillOpacity={0.2} isAnimationActive={false} dot={props => props.payload.isCurrent && !props.payload.isBoundary ? <circle className="current-value-dot" key={props.key} cx={props.cx} cy={props.cy} r={4} stroke="var(--chart-all)" fill="var(--surface)"/> : null}/>}
    <Area dataKey="totalValue" name="Total" type="linear" stroke="var(--chart-all)" fill="var(--chart-all)" fillOpacity={0.65} isAnimationActive={false}/>
    <Line dataKey="invested" name="Invested" type="stepAfter" stroke="var(--chart-invested)" strokeWidth={2.5} strokeDasharray={investedDash} dot={false} activeDot={{ r: 4 }} isAnimationActive={false}/>
    {daily && <Line dataKey="mTotal" name="Purchase price" type="linear" stroke="none" legendType="none" dot={markDot("mTotal", "var(--text)")} activeDot={false} isAnimationActive={false}/>}
@@ -99,7 +103,7 @@ export function HoldingsPlot({ performance, domain, dragging = false, mode = "sp
    {currentLineFor(performance, domain)}
    {/* Lines are drawn above areas whatever their order; this keeps the areas the last children, as without daily prices. */}
    {daily && performance.series.map(s => <Line key={`mark-${s.instrumentId}`} dataKey={`m${s.instrumentId}`} name={s.name} type="linear" stroke="none" legendType="none" dot={markDot(`m${s.instrumentId}`, instrumentColor(s.instrumentId))} activeDot={false} isAnimationActive={false}/>)}
-   {current?.chartPoint && performance.series.map(s => <Area key={`current-${s.instrumentId}`} dataKey={`c${s.instrumentId}`} name={s.name} stackId="current" type="linear" stroke={instrumentColor(s.instrumentId)} strokeDasharray="6 4" fill={instrumentColor(s.instrumentId)} fillOpacity={0.2} isAnimationActive={false} dot={props => props.payload.isCurrent && !props.payload.isBoundary ? <circle className="current-value-dot" key={props.key} cx={props.cx} cy={props.cy} r={4} stroke={instrumentColor(s.instrumentId)} fill="var(--surface)"/> : <g key={props.key}/>}/>)}
+   {current?.chartPoint && performance.series.map(s => <Area key={`current-${s.instrumentId}`} dataKey={`c${s.instrumentId}`} name={s.name} stackId="current" type="linear" stroke={instrumentColor(s.instrumentId)} strokeDasharray="6 4" fill={instrumentColor(s.instrumentId)} fillOpacity={0.2} isAnimationActive={false} dot={props => props.payload.isCurrent && !props.payload.isBoundary ? <circle className="current-value-dot" key={props.key} cx={props.cx} cy={props.cy} r={4} stroke={instrumentColor(s.instrumentId)} fill="var(--surface)"/> : null}/>)}
    {performance.series.map(s => <Area key={s.instrumentId} dataKey={`i${s.instrumentId}`} name={s.name} stackId="holdings" type="linear" stroke={instrumentColor(s.instrumentId)} fill={instrumentColor(s.instrumentId)} fillOpacity={0.65} isAnimationActive={false}/>)}
   </Chart>;
 }

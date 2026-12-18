@@ -10,7 +10,7 @@ export type PerformanceSeries = { instrumentId: number; ticker: string; name: st
 export type Performance = { atPurchase: Valuation; current: CurrentValuation | null; dates: string[]; series: PerformanceSeries[]; totals: string[]; invested: string; investedTotals: string[] };
 /** One close of a held position: units held now × that day's close in EUR (`GET /api/portfolios/{id}/daily-values`). */
 export type DailyPoint = { day: string; value: string };
-export type DailyItem = { instrumentId: number; /** The position's first purchase date. */ from: string; /** Units held then × that day's close, for each close day and purchase day, ascending; constant between two points. */ points: DailyPoint[]; /** Per purchase day: units held after it × that day's volume-weighted purchase price. */ purchases: DailyPoint[] };
+export type DailyItem = { instrumentId: number; /** The position's first purchase date. */ from: string; /** Units held on that day (after its purchases) × that day's close, for each close day and purchase day up to yesterday, ascending; constant between two points. */ points: DailyPoint[]; /** Per purchase day: units held after it × that day's volume-weighted purchase price. */ purchases: DailyPoint[] };
 export type DailyValues = { items: DailyItem[]; /** Set when Yahoo or FX data was incomplete (e.g. YAHOO_UNAVAILABLE). */ warning?: string };
 export type TransactionChange = { change: string; changePct: string | null };
 export type TransactionLinePerformance = TransactionChange & { currentPrice: string; quoteDate: string; priceChange: string; priceChangePct: string | null };
@@ -113,7 +113,7 @@ const coordinate = (value: bigint) => Number(value) / 100;
 /**
  * The whole chart from daily closes, for the positions in `performance.series` (a legend filter needs no new
  * request): one point per day from the first visible purchase up to, not including, the current-value date,
- * each position at units held × that day's close. A position carries its last daily value forward and, where
+ * each position at units held × that day's close, on the days the API has points for. A position carries its last daily value forward and, where
  * it has none yet, the purchase-price value of the performance series. On a purchase day the solid line stays at
  * the close and a mark carries the purchase-price value: Split `m{id}` = the position's band top with its own value
  * at the purchase price and the bands below it at their close; All `mTotal` = the total with the positions bought
@@ -134,7 +134,12 @@ function dailyChartData(performance: Performance, daily: DailyValues, all: boole
    fallback: s.values.map(value => cents(value)),
   };
  });
- const days = [...new Set([...lines.flatMap(line => line.points.map(point => point.day)), ...performance.dates])].filter(day => day >= first && day < end).sort();
+ // The solid line has a row only where the API has a point (a close day or a purchase day up to yesterday). A purchase
+ // dated after the last point (today) has no close yet: it shows through the current value, never as a daily close.
+ // Purchase dates of a position the response lacks are kept up to that last point, valued from the performance series.
+ const pointDays = lines.flatMap(line => line.points.map(point => point.day));
+ const latest = pointDays.reduce((a, b) => (a > b ? a : b), "");
+ const days = [...new Set([...pointDays, ...performance.dates.filter(day => day <= latest)])].filter(day => day >= first && day < end).sort();
  if (days.length === 0) return null;
  const points: ChartPoint[] = [];
  let dateIndex = -1;

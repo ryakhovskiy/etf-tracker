@@ -11,17 +11,15 @@ import (
 	"holdings/backend/internal/marketdata"
 )
 
-type dailyValuePoint struct {
-	Day   string `json:"day"`
-	Value string `json:"value"`
-}
-
-// dailyValueItem is the daily market value of one held position: its units now
-// times the EUR close of each day after its last purchase.
+// dailyValueItem is one held position over time. Points are its market value on
+// each day from its first purchase until yesterday that has a close or a purchase
+// (units held that day × the day's EUR close, the purchase price where no close
+// exists yet). Purchases are its value on each purchase day at the purchase price.
 type dailyValueItem struct {
-	InstrumentID int64             `json:"instrumentId"`
-	From         string            `json:"from"`
-	Points       []dailyValuePoint `json:"points"`
+	InstrumentID int64                 `json:"instrumentId"`
+	From         string                `json:"from"`
+	Points       []database.ValuePoint `json:"points"`
+	Purchases    []database.ValuePoint `json:"purchases"`
 }
 
 type dailyValuesResponse struct {
@@ -38,21 +36,21 @@ type dailyValueResult struct {
 	err         error
 }
 
-// dailyValuesOf values one position on each day in (LastPurchase, yesterday]
-// that has a close. It reuses the ticker chart's history (stored closes, one
-// Yahoo request per title for a gap) and its EUR conversion, so there is a single
-// history path. Yahoo or FX trouble comes back in the result, not as err.
+// dailyValuesOf values one position from its first purchase until yesterday. It
+// reuses the ticker chart's history (stored closes, one Yahoo request per title
+// for a gap) and its EUR conversion, so there is a single history path. Yahoo or
+// FX trouble comes back in the result, not as err; a title without closes still
+// has its purchase days.
 func (h *Handler) dailyValuesOf(ctx context.Context, user string, p database.HeldPosition, today, yesterday, target string) dailyValueResult {
-	res := dailyValueResult{item: dailyValueItem{InstrumentID: p.InstrumentID, From: p.LastPurchase, Points: []dailyValuePoint{}}}
-	from := addDays(p.LastPurchase, 1)
-	// Nothing to read when no day lies between the last purchase and yesterday.
-	if from > yesterday {
+	res := dailyValueResult{item: dailyValueItem{InstrumentID: p.InstrumentID, From: p.From, Points: []database.ValuePoint{}, Purchases: p.PurchaseValues()}}
+	// Today belongs to the current valuation: a first purchase today has no day yet.
+	if p.From > yesterday {
 		return res
 	}
 	// A range holding only a weekend normally has no close, and one successful
 	// request today is then the answer; any other range keeps the shared rule.
-	weekendOnly := !hasWeekday(from, addDays(yesterday, 1))
-	stored, yahooErr, err := h.chartHistoryFor(ctx, user, p.InstrumentID, from, yesterday, today, target, weekendOnly)
+	weekendOnly := !hasWeekday(p.From, addDays(yesterday, 1))
+	stored, yahooErr, err := h.chartHistoryFor(ctx, user, p.InstrumentID, p.From, yesterday, today, target, weekendOnly)
 	if err != nil {
 		res.err = err
 		return res
@@ -71,21 +69,18 @@ func (h *Handler) dailyValuesOf(ctx context.Context, user string, p database.Hel
 		return res
 	}
 	res.rateMissing = rateMissing
+	closes := make([]database.Close, 0, len(points))
 	for _, pt := range points {
-		if pt.Day < from || pt.Day > yesterday {
-			continue
-		}
-		if value, ok := p.ValueAt(pt.CloseEUR); ok {
-			res.item.Points = append(res.item.Points, dailyValuePoint{Day: pt.Day, Value: value})
-		}
+		closes = append(closes, database.Close{Day: pt.Day, EUR: pt.CloseEUR})
 	}
+	res.item.Points = p.Series(closes, yesterday)
 	return res
 }
 
 func (h *Handler) registerDailyValueRoutes(mux *http.ServeMux) {
-	// The daily market value of every position the portfolio holds, from its last
-	// purchase until yesterday, for the dashboard chart. Today is left to the
-	// current valuation. Stored closes are used when they cover the range, else
+	// The daily market value of every position the portfolio holds, from its first
+	// purchase until yesterday, with its purchase-day values, for the dashboard
+	// chart. Today is left to the current valuation. Stored closes are used when they cover the range, else
 	// Yahoo is asked once per title, a few titles at a time within the gateway's
 	// own limits. Provider trouble gives what is stored plus a warning.
 	mux.HandleFunc("GET /api/portfolios/{id}/daily-values", h.protected(func(w http.ResponseWriter, r *http.Request, user string) {

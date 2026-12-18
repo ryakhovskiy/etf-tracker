@@ -150,7 +150,12 @@ test('switching Daily prices back on shows the purchase chart until the new requ
 });
 
 test('daily requests start on the dashboard visit and run again after performance changes', async t => {
- const calls = selectionAPI(t, url => url.endsWith('/daily-values') ? json(dailyFixture) : undefined);
+ const revisit = Promise.withResolvers();
+ let visits = 0;
+ const calls = selectionAPI(t, url => {
+  if (!url.endsWith('/daily-values')) return undefined;
+  return ++visits === 2 ? revisit.promise : json(dailyFixture);
+ });
  function DashboardWithRefresh() {
   const {changed} = usePortfolioUpdates();
   return React.createElement(React.Fragment, null,
@@ -168,6 +173,10 @@ test('daily requests start on the dashboard visit and run again after performanc
  assert.equal(dailyRequests(calls).length, 1);
  view.rerender(panels('dashboard'));
  await waitFor(() => assert.equal(dailyRequests(calls).length, 2));
+ assert.equal(screen.queryByTestId('daily-prices-status')?.textContent, 'Loading daily prices…');
+ assert.equal(screen.queryAllByTestId('legend-purchase-mark').length, 0);
+ await act(async () => revisit.resolve(json(dailyFixture)));
+ await screen.findByTestId('legend-purchase-mark');
  fireEvent.click(screen.getByRole('button', {name: 'Report portfolio change'}));
  await waitFor(() => assert.equal(dailyRequests(calls).length, 3));
  await screen.findByTestId('legend-purchase-mark');

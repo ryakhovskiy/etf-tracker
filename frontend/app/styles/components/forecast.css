@@ -90,6 +90,42 @@ html[data-theme^="tech-"] .forecast-saving label i { border-radius: 2px; }
 .forecast-regime.is-bull { color: var(--positive); }
 .forecast-cycle-area { pointer-events: none; }
 
+/* Monte Carlo model: parameter cards, the fan chart key, toolbar. Colours come from tokens (--fan-median, --fan-paid, status tokens). */
+.forecast-scenarios:disabled { opacity: 0.6; }
+.forecast-scenarios-note { margin: 0 0 8px; font-size: 13px; }
+.forecast-mc-params { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.forecast-mc-help { margin: 0; font-size: 13px; }
+.forecast-mc-list { list-style: none; margin: 0; padding: 0 4px 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 10px; max-height: 520px; overflow-y: auto; }
+.forecast-mc-item { min-width: 0; display: grid; gap: 6px; padding: 10px 12px; background: var(--surface-sunken); border: 1px solid var(--border); border-radius: var(--radius); }
+.forecast-mc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.forecast-mc-head i { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+html[data-theme^="tech-"] .forecast-mc-head i { border-radius: 2px; }
+.forecast-mc-name { min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
+.forecast-mc-source { margin-left: auto; padding: 1px 8px; border: 1px solid var(--border-strong); border-radius: 999px; font-size: 12px; }
+.forecast-mc-source.is-estimate { color: var(--info); }
+.forecast-mc-source.is-fallback { color: var(--warning); }
+.forecast-mc-source.is-edited { border-color: var(--accent); }
+.forecast-mc-meta, .forecast-mc-warning { margin: 0; font-size: 12px; }
+.forecast-mc-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 12px; align-items: start; }
+.forecast-mc-field { display: grid; gap: 3px; min-width: 0; margin: 0; font-size: 12px; color: var(--text-muted); }
+.forecast-mc-field input { min-height: 40px; width: 100%; min-width: 0; text-align: right; color: var(--text); }
+.forecast-mc-reset { grid-column: 1 / -1; justify-self: start; min-height: 36px; }
+
+.forecast-mc { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
+.forecast-mc-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 20px; }
+.forecast-mc-show, .forecast-mc-target { display: grid; gap: 4px; margin: 0; font-size: 12px; color: var(--text-muted); }
+.forecast-mc-show select, .forecast-mc-target input { min-height: 40px; max-width: 100%; }
+.forecast-mc-target input { width: 180px; text-align: right; }
+.forecast-mc-state { margin: 0; font-size: 13px; }
+.forecast-mc[aria-busy="true"] .chart-plot, .forecast-mc[aria-busy="true"] .forecast-tiles { opacity: 0.6; }
+/* The key repeats the plot: median line, two bands (the median colour at low opacity), dashed paid-in line. */
+.forecast-mc-key { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+.forecast-mc-key i { display: inline-block; width: 22px; height: 12px; margin-right: 6px; vertical-align: -1px; border-radius: 0; }
+.forecast-mc-key .is-median i { height: 0; border-top: 3px solid var(--fan-median); vertical-align: 3px; }
+.forecast-mc-key .is-band50 i { background: color-mix(in srgb, var(--fan-median) 42%, transparent); }
+.forecast-mc-key .is-band80 i { background: color-mix(in srgb, var(--fan-median) 24%, transparent); }
+.forecast-mc-key .is-paid i { height: 0; border-top: 2px dashed var(--fan-paid); vertical-align: 3px; }
+
 @media (max-width: 900px) { .forecast-settings { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 640px) {
   .forecast fieldset { padding: 12px; }
@@ -97,6 +133,9 @@ html[data-theme^="tech-"] .forecast-saving label i { border-radius: 2px; }
   /* Recharts keeps the tooltip inside the plot area and, when it is wider, pins it to the plot's left edge: it must fit between that edge (the y-axis labels, up to ~110px from the page edge) and the right side of the viewport. */
   .forecast-tooltip { max-width: calc(100vw - 150px); overflow-wrap: anywhere; }
   .forecast-cycle { padding: 10px; }
+  .forecast-mc-item { padding: 10px; }
+  .forecast-mc-target input { width: 100%; }
+  .forecast-mc-toolbar > * { flex: 1 1 100%; }
   .forecast-cycle-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .forecast-cycle-start { grid-column: 1 / -1; }
   .forecast-tiles { grid-template-columns: minmax(0, 1fr); gap: 8px; }

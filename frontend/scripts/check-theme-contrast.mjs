@@ -52,6 +52,9 @@ export const rules = [
   ...["--chart-all", "--chart-invested"].map((s) => [s, ["--surface", "--surface-raised"], 3, "dashboard All-mode area and invested line"]),
   // Where purchase value equals the invested amount the two strokes coincide: they must still tell apart (the line is also dashed).
   ["--chart-invested", ["--chart-all"], 3, "invested line over the All-mode area"],
+  // Monte Carlo fan: the median line and the paid-in line (the P25-P75 and P10-P90 bands are the median colour at low opacity behind them).
+  ...["--fan-median", "--fan-paid"].map((s) => [s, ["--surface", "--surface-raised"], 3, "forecast Monte Carlo fan lines"]),
+  ["--fan-paid", ["--fan-median"], 3, "paid-in line over the fan's median colour"],
   ...["a", "b", "c", "d", "e"].map((s) => [`--div-ex-${s}`, ["--surface"], 3, "ex-date shade (full opacity)"]),
 ];
 

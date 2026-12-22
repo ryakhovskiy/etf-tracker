@@ -31,7 +31,7 @@ worktree's commit, or the shared checkout's HEAD for a new session.
 | Step | What it runs |
 | --- | --- |
 | `prepare <commit>` | Creates a clean detached Git worktree, seeds isolated caches from the installed caches, and runs `npm ci --offline --no-audit --fund=false --ignore-scripts`. If a different commit is already prepared, clean up before changing it. |
-| `backend [--race]` | Runs `go vet ./...` and `go test ./...`. The optional flag also runs `CGO_ENABLED=1 go test -race ./...`. |
+| `backend [--race] [--up-only]` | Runs `go vet ./...` and `go test ./...`. Use `--race` to also run `CGO_ENABLED=1 go test -race ./...`. Use `--up-only` to exclude the seven database tests that invoke Goose rollback from both test passes. |
 | `frontend` | Runs `npm test` with one test file at a time, then `npm run typecheck` and the existing theme contrast check. One allowed CPU is assigned to the npm test process so Node's test concurrency stays fixed. |
 | `e2e-dev [Playwright args]` | Starts the Next.js dev server on `127.0.0.1:37483` and runs the dev projects `mobile`, `desktop` and `mobile-narrow`. |
 | `e2e-prod [Playwright args]` | Builds with the worktree commit as `BUILD_ID`, copies the assets into the standalone output, and starts it on `127.0.0.1:37484`. Runs all six projects, including `pwa-360`, `pwa-375` and `pwa-1280`, using that URL and expected build identity. |
@@ -42,6 +42,10 @@ commit, this runs its Daily prices browser cases in one project.
 ```sh
 tests/qa/run.sh start e2e-dev --project=mobile-narrow --grep 'Daily prices switches'
 ```
+
+When verification must avoid migration rollbacks, run the individual steps
+with `start backend --race --up-only` for the backend. The `all` step includes
+the migration rollback tests.
 
 Browser steps accept `--project`, `--grep`, `--grep-invert`, `--list` and spec
 paths such as `e2e/portfolio-order-daily-values.spec.mjs`.

@@ -59,11 +59,15 @@ export function useEstimates(id: string, enabled: boolean, idsKey: string): Esti
 
 // ---- Parameters ----
 
-const warningText: Record<McWarning, string> = {
-  TOO_LITTLE_HISTORY: "Less than 24 months of price history, so the fallback applies.",
-  NO_HISTORY: "No price history, so the fallback applies.",
-  FX_UNAVAILABLE: "Exchange rates are missing for the history, so the fallback applies.",
-  YAHOO_FAILED: "The price history could not be refreshed; the stored history was used where there was enough.",
+/** What a warning means for the ticker. The wording follows the backend's `source`, not the user's edits: a HISTORY estimate with a warning is still used, only a FALLBACK one is replaced by the default. */
+const warningText = (warning: McWarning, source: McEstimate["source"]): string => {
+  const fallback = source === "FALLBACK";
+  switch (warning) {
+    case "TOO_LITTLE_HISTORY": return "Less than 24 months of price history, so the fallback applies.";
+    case "NO_HISTORY": return "No price history, so the fallback applies.";
+    case "FX_UNAVAILABLE": return fallback ? "Exchange rates are missing for the history, so the fallback applies." : "Exchange rates are missing for some months; those months are left out and the estimate uses the rest.";
+    case "YAHOO_FAILED": return fallback ? "The price history could not be refreshed and too little is stored, so the fallback applies." : "The price history could not be refreshed; the stored history was used.";
+  }
 };
 const sourceLabel: Record<McSource, string> = { ESTIMATE: "Estimate", FALLBACK: "Fallback", EDITED: "Edited" };
 
@@ -105,7 +109,7 @@ export function McParameters({ items, drafts, result, estimates, onChange, onRes
             <span className={`forecast-mc-source is-${params.source.toLowerCase()}`} data-testid={`forecast-mc-source-${id}`}>{sourceLabel[params.source]}</span>
           </div>
           <p className="muted forecast-mc-meta" data-testid={`forecast-mc-history-${id}`}>{historyText(estimate, estimates.status)}</p>
-          {estimate?.warning && <p className="hint forecast-mc-warning" role="status" data-testid={`forecast-mc-warning-${id}`}>{warningText[estimate.warning]}</p>}
+          {estimate?.warning && <p className="hint forecast-mc-warning" role="status" data-testid={`forecast-mc-warning-${id}`}>{warningText(estimate.warning, estimate.source)}</p>}
           <div className="forecast-mc-fields">
             <label className="forecast-mc-field"><span>Return p.a. (%)</span>
               <input inputMode="decimal" autoComplete="off" data-testid={`forecast-mc-return-${id}`} aria-label={`${item.ticker} expected return in percent per year`} aria-invalid={!!returnError} aria-describedby={returnError ? `forecast-mc-return-error-${id}` : undefined}
@@ -345,7 +349,7 @@ export function McSection({ basis, savings, horizonYears, params, hidden, onTogg
           {selectable.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select></label>
       <label className="forecast-mc-target"><span>Target amount (€)</span>
-        <input inputMode="decimal" autoComplete="off" placeholder="e.g. 500.000" data-testid="forecast-mc-target" value={targetText} aria-invalid={!!target.error} aria-describedby={target.error ? "forecast-mc-target-error" : "forecast-mc-target-result"} onChange={event => setTargetText(event.target.value)} /></label>
+        <input inputMode="decimal" autoComplete="off" placeholder="e.g. 500000" data-testid="forecast-mc-target" value={targetText} aria-invalid={!!target.error} aria-describedby={target.error ? "forecast-mc-target-error" : "forecast-mc-target-result"} onChange={event => setTargetText(event.target.value)} /></label>
       <p className="muted forecast-mc-state" role="status" data-testid="forecast-mc-status" data-state={running ? "running" : sim.status}>
         {running ? "Simulating…" : sim.status === "error" ? "" : `${mcPaths.toLocaleString("de-DE")} simulated paths`}
       </p>

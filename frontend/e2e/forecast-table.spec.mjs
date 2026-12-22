@@ -211,6 +211,7 @@ for (const theme of themes) {
     const length = Date.parse('2027-11-13') - Date.parse(forecastBasis.asOf);
     await page.mouse.move(box.x + box.width * elapsed / length, box.y + box.height / 2);
     await expect(page.getByTestId('forecast-tooltip-regime')).toHaveText('Bear market, month 3 of 12');
+    await assertNoOverflow(page, `${label}/Advanced tooltip`);
 
     const percent = page.getByRole('textbox', { name: 'Bear market 1 total decline in percent' });
     await expect(percent).toHaveValue('−30,00');

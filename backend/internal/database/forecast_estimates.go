@@ -67,6 +67,31 @@ func monthNumber(s string) int {
 	return y*12 + m - 1
 }
 
+// MonthEndHistory selects, from stored daily closes sorted by day, the last
+// stored point of every complete calendar month of the estimation window (see
+// MonthEndCloses), before any currency conversion: a month's close is its last
+// stored day, whether or not an FX rate exists for it. Points whose close is not
+// a positive number are ignored. today is "YYYY-MM-DD".
+func MonthEndHistory(points []HistoryPoint, today string) []HistoryPoint {
+	current := monthNumber(today)
+	var out []HistoryPoint
+	for _, p := range points {
+		if v, err := strconv.ParseFloat(p.Close, 64); err != nil || !(v > 0) || math.IsInf(v, 0) {
+			continue
+		}
+		n := monthNumber(p.Day)
+		if n >= current || n < current-1-EstimateWindowMonths {
+			continue
+		}
+		if len(out) > 0 && out[len(out)-1].Day[:7] == p.Day[:7] {
+			out[len(out)-1] = p
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
 // MonthEndCloses picks the last close of every calendar month from daily closes
 // (sorted by day, non-positive and non-finite closes ignored) and keeps the
 // complete months of the estimation window: from EstimateWindowMonths+1 months
@@ -93,8 +118,9 @@ func MonthEndCloses(days []DayClose, today string) []MonthClose {
 	return out
 }
 
-// roundE2 rounds a percentage half-up to two decimals, as an integer x100.
-func roundE2(percent float64) int64 { return int64(math.Floor(percent*100 + 0.5)) }
+// roundE2 rounds a percentage half-up (ties away from zero, so -1.125 is -1.13)
+// to two decimals, as an integer x100.
+func roundE2(percent float64) int64 { return int64(math.Round(percent * 100)) }
 
 // EstimateFromCloses estimates the median annual return and the annual volatility
 // from month-end closes (see MonthEndCloses). Only closes of consecutive months

@@ -34,7 +34,10 @@ func (h *Handler) estimateOf(ctx context.Context, user string, instrumentID int6
 	if errors.As(yahooErr, &symbolStore) {
 		return database.ForecastEstimate{}, symbolStore.err
 	}
-	points, rateMissing, err := h.convertCloses(ctx, stored, true)
+	// Pick each complete month's last stored close first and convert only those:
+	// a month whose last close has no rate is left out (never replaced by an
+	// earlier day), and a missing rate on any other day does not matter.
+	points, rateMissing, err := h.convertCloses(ctx, database.MonthEndHistory(stored, today), true)
 	if err != nil {
 		return database.ForecastEstimate{}, err
 	}

@@ -8,6 +8,39 @@ import (
 	"time"
 )
 
+func TestForecastStoredMonthEnds(t *testing.T) {
+	points := []HistoryPoint{
+		{Day: "2016-09-30", Close: "99", Currency: "EUR"},
+		{Day: "2016-10-28", Close: "100", Currency: "USD"},
+		{Day: "2026-08-03", Close: "101", Currency: "EUR"},
+		{Day: "2026-08-26", Close: "12000", Currency: "GBp"},
+		{Day: "2026-08-27", Close: "0", Currency: "USD"},
+		{Day: "2026-08-28", Close: "-5", Currency: "USD"},
+		{Day: "2026-09-30", Close: "0.0000", Currency: "EUR"},
+		{Day: "2026-10-30", Close: "103", Currency: "EUR"},
+		{Day: "2026-11-02", Close: "104", Currency: "USD"},
+	}
+	want := []HistoryPoint{points[1], points[3], points[7]}
+	if got := MonthEndHistory(points, "2026-11-26"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("stored month ends: got %+v, want %+v", got, want)
+	}
+}
+
+func TestForecastEstimateRoundingTiesAwayFromZero(t *testing.T) {
+	for _, tc := range []struct {
+		percent float64
+		want    int64
+	}{
+		{-1.125, -113}, {1.125, 113},
+		{-1.1249, -112}, {1.1249, 112},
+		{-1.1251, -113}, {1.1251, 113},
+	} {
+		if got := roundE2(tc.percent); got != tc.want {
+			t.Errorf("roundE2(%v) = %d, want %d", tc.percent, got, tc.want)
+		}
+	}
+}
+
 func TestForecastMonthEnds(t *testing.T) {
 	days := []DayClose{
 		{"2026-07-30", 98}, {"2026-07-31", 100},

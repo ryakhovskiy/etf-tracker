@@ -163,6 +163,43 @@ func TestForecastEstimatesOffline(t *testing.T) {
 	}
 }
 
+func TestForecastOnlyMonthEndFXMatters(t *testing.T) {
+	// 27 consecutive months through October 2026. A missing June close
+	// removes both May–June and June–July, leaving exactly 24 returns.
+	var monthly []marketdata.YahooPoint
+	for i := range 27 {
+		day := time.Date(2024, time.Month(8+i), 15, 0, 0, 0, 0, time.UTC)
+		monthly = append(monthly, marketdata.YahooPoint{Day: day.Format("2006-01-02"), Close: "100.0000"})
+	}
+	for _, tc := range []struct {
+		name, missingRateDay string
+		returns              int
+		warning              *string
+	}{
+		{"earlier than last close", "2026-06-02", 26, nil},
+		{"current month", "2026-11-20", 26, nil},
+		{"last close with earlier convertible day", "2026-06-29", 24, new("FX_UNAVAILABLE")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := chartSetup(t)
+			e.fx.missing = true
+			e.seedHistory(t, 18, "EUR", monthly, chartNow)
+			e.seedHistory(t, 18, "USD", []marketdata.YahooPoint{{Day: tc.missingRateDay, Close: "130.0000"}}, chartNow)
+			path := fmt.Sprintf("/api/portfolios/%d/forecast-estimates", e.pid)
+			w := featureRequest(e.handler, "GET", path, "", e.cookies...)
+			got := forecastQAJSON[forecastEstimates](t, w, http.StatusOK)
+			if len(got.Items) != 1 {
+				t.Fatalf("expected one estimate: %s", w.Body)
+			}
+			item := got.Items[0]
+			if item.Source != "HISTORY" || item.Months != tc.returns || !reflect.DeepEqual(item.Warning, tc.warning) ||
+				item.RawReturn == nil || *item.RawReturn != "0.00" || item.Volatility != "1.00" {
+				t.Fatalf("unexpected estimate for missing FX on %s: %s", tc.missingRateDay, w.Body)
+			}
+		})
+	}
+}
+
 func TestForecastEstimateWarningsAndListingCurrency(t *testing.T) {
 	var flat []marketdata.YahooPoint
 	for i := range 24 {

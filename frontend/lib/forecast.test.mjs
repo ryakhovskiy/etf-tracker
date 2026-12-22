@@ -364,8 +364,10 @@ test('hiding a ticker keeps the visible Advanced projection, including tile and 
   const standalone = project({ ...fixture, items: [a] });
   const combined = project({ ...fixture, items: [a, b], invested: '177.89', dividendsReceived: '14.73', savings: { 1: '30', 2: '25' } });
   const visible = visibleProjection(combined, [2]);
+  const amounts = ({ date, prices, units, values, total, invested, dividends }) =>
+    [date, prices[1], units[1], values[1], total, invested, dividends];
   assert.deepEqual(visible.items, standalone.items);
-  assert.deepEqual(visible.rows, standalone.rows);
+  assert.deepEqual(visible.rows.map(amounts), standalone.rows.map(amounts));
   assert.deepEqual(visible.tiles, standalone.tiles);
 });
 

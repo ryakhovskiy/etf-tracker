@@ -10,11 +10,12 @@ for (const key of ['window', 'document', 'HTMLElement', 'SVGElement', 'Node', 'M
 globalThis.self = dom.window;
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: dom.window.navigator });
 globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
-const { act, cleanup, fireEvent, render, screen, within } = await import('@testing-library/react');
+const { act, cleanup, fireEvent, render, screen, waitFor, within } = await import('@testing-library/react');
 const { AppRouterContext } = await import('next/dist/shared/lib/app-router-context.shared-runtime.js');
 const { PathnameContext } = await import('next/dist/shared/lib/hooks-client-context.shared-runtime.js');
 const { RouterContext } = await import('next/dist/shared/lib/router-context.shared-runtime.js');
 const { Forecast } = await import('../components/forecast.tsx');
+const { PortfolioUpdatesProvider } = await import('../components/portfolio-updates.tsx');
 const { PortfolioWorkspace } = await import('../components/portfolio-workspace.tsx');
 const { chartPeriodStorageKey } = await import('../lib/chart-range.ts');
 
@@ -62,7 +63,7 @@ const tileHeadings = () => within(screen.getByRole('list', { name: 'Projection b
 
 function fetchForecast(t, { data = basis, settings = defaults, put } = {}) {
   return t.mock.method(globalThis, 'fetch', async (url, init) => {
-    if (url.endsWith('/api/portfolios/8/forecast')) return json(data);
+    if (url.endsWith('/api/portfolios/8/forecast')) return json(typeof data === 'function' ? data() : data);
     if (url.endsWith('/api/portfolios/8/forecast-settings')) {
       if (init.method === 'PUT') {
         assert.ok(put, 'unexpected forecast settings write');
@@ -636,6 +637,32 @@ test('editing one untouched event writes the complete schedule as absolute calen
   assert.equal(writes[0].cycles.length, 16);
   assert.deepEqual(writes[0].cycles[0], { kind: 'BEAR', start: '2026-12', durationMonths: 12, percent: '31.00' });
   assert.deepEqual(writes[0].cycles.at(-1), { kind: 'BULL', start: '2063-12', durationMonths: 36, percent: '22.91' });
+});
+
+test('a reverted default schedule follows a new forecast month without rewriting an active edit', async t => {
+  let asOf = '2026-12-15';
+  fetchForecast(t, {
+    data: () => ({ ...basis, asOf }),
+    settings: { ...defaults, horizonYears: 5, model: 'ADVANCED', cycles: null },
+  });
+  const tree = activeTab => React.createElement(PortfolioUpdatesProvider, { activeTab },
+    React.createElement(AppRouterContext.Provider, { value: router }, React.createElement(Forecast, { id: '8' })));
+  const mounted = render(tree('forecast'));
+  await ready();
+  const percent = screen.getByLabelText('Bear market 1 total decline in percent');
+  act(() => percent.focus());
+  fireEvent.change(percent, { target: { value: '31' } });
+  fireEvent.change(percent, { target: { value: '30' } });
+  assert.equal(percent.value, '30');
+  act(() => percent.blur());
+  assert.equal(screen.getByLabelText('Bear market 1 total decline in percent').value, '−30,00');
+  assert.equal(screen.getByRole('button', { name: 'Save', exact: true }).disabled, true);
+
+  asOf = '2027-01-15';
+  mounted.rerender(tree('dashboard'));
+  mounted.rerender(tree('forecast'));
+  await waitFor(() => assert.equal(screen.getByLabelText('Bear market 1 start month').value, '1'));
+  assert.equal(screen.getByLabelText('Bear market 1 start year').value, '2027');
 });
 
 test('invalid event fields keep the live projection of a savings-only portfolio', async t => {

@@ -207,11 +207,18 @@ for (const theme of themes) {
 
     const bearStripe = plot.locator('.forecast-cycle-stripe[data-kind="BEAR"]');
     const bullStripe = plot.locator('.forecast-cycle-stripe[data-kind="BULL"]');
+    const swatches = page.getByTestId('forecast-cycle-legend');
     await expect(bearStripe).toHaveCSS('stroke-dasharray', 'none');
     await expect(bullStripe).not.toHaveCSS('stroke-dasharray', 'none');
-    for (const stripe of [bearStripe, bullStripe]) {
+    for (const [stripe, swatch, pattern] of [
+      [bearStripe, swatches.locator('.is-bear i'), 'solid'],
+      [bullStripe, swatches.locator('.is-bull i'), 'dashed'],
+    ]) {
+      await expect(stripe).toBeVisible();
       await expect(stripe).toHaveCSS('stroke-opacity', '1');
       expect((await renderedContrast(stripe, 'stroke')).ratio, label).toBeGreaterThanOrEqual(3);
+      await expect(swatch).toHaveCSS('border-top-style', pattern);
+      await expect(swatch).toHaveCSS('border-top-color', await stripe.evaluate(path => getComputedStyle(path).stroke));
     }
 
     await plot.scrollIntoViewIfNeeded();

@@ -638,6 +638,69 @@ test('editing one untouched event writes the complete schedule as absolute calen
   assert.deepEqual(writes[0].cycles.at(-1), { kind: 'BULL', start: '2063-12', durationMonths: 36, percent: '22.91' });
 });
 
+test('invalid event fields keep the live projection of a savings-only portfolio', async t => {
+  fetchForecast(t, {
+    data: { ...basis, items: [unheld], invested: '0.00', dividendsReceived: '0.00' },
+    settings: {
+      ...defaults, horizonYears: 5, model: 'ADVANCED', savings: [{ instrumentId: 2, amount: '50.00' }],
+      cycles: [{ kind: 'BEAR', start: '2050-01', durationMonths: 12, percent: '30.00' }],
+    },
+  });
+  mountForecast();
+  await ready();
+  const before = tileValues(2031);
+  const tableBefore = totals();
+  assert.equal(before[0], '3.000,00 €');
+  edit('Bear market 1 total decline in percent', '');
+  assert.ok(screen.getByTestId('forecast-chart'));
+  assert.ok(!screen.queryByTestId('forecast-empty'));
+  assert.deepEqual(tileValues(2031), before);
+  assert.deepEqual(totals(), tableBefore);
+  assert.equal(screen.getByRole('button', { name: 'Save', exact: true }).disabled, true);
+});
+
+test('leaving an event row normalizes its percent and moves it into chronological order', async t => {
+  const writes = [];
+  fetchForecast(t, {
+    settings: {
+      ...defaults, horizonYears: 5, model: 'ADVANCED',
+      cycles: [
+        { kind: 'BEAR', start: '2026-12', durationMonths: 12, percent: '30.00' },
+        { kind: 'BULL', start: '2028-01', durationMonths: 12, percent: '20.00' },
+      ],
+    },
+    put: body => { writes.push(body); return json(body); },
+  });
+  mountForecast();
+  await ready();
+  const save = screen.getByRole('button', { name: 'Save', exact: true });
+  const orderedKinds = () => within(screen.getByRole('list', { name: 'Market events' }))
+    .getAllByRole('listitem').map(row => row.getAttribute('data-kind'));
+  edit('Bear market 1 start year', '2031');
+  const bear = screen.getByRole('textbox', { name: 'Bear market 1 total decline in percent' });
+  fireEvent.change(bear, { target: { value: '-31.5' } });
+  assert.equal(bear.value, '-31.5');
+  assert.deepEqual(orderedKinds(), ['BEAR', 'BULL']);
+  fireEvent.blur(bear, { relatedTarget: save });
+  assert.deepEqual(orderedKinds(), ['BULL', 'BEAR']);
+  assert.equal(screen.getByTestId('forecast-cycle-1-percent').value, '−31,50');
+
+  const bull = screen.getByRole('textbox', { name: 'Bull market 1 growth in percent per year' });
+  fireEvent.change(bull, { target: { value: '21.555' } });
+  fireEvent.blur(bull, { relatedTarget: save });
+  assert.equal(bull.value, '21.555');
+  assert.equal(save.disabled, true);
+  fireEvent.change(bull, { target: { value: '21.7' } });
+  fireEvent.blur(bull, { relatedTarget: save });
+  assert.equal(bull.value, '21,70');
+  fireEvent.click(save);
+  await screen.findByText('Saved.');
+  assert.deepEqual(writes[0].cycles, [
+    { kind: 'BULL', start: '2028-01', durationMonths: 12, percent: '21.70' },
+    { kind: 'BEAR', start: '2031-12', durationMonths: 12, percent: '31.50' },
+  ]);
+});
+
 test('the Advanced add controls stop at 40 events and re-enable on removal', async t => {
   const cycles = Array.from({ length: 40 }, (_, i) => ({
     kind: 'BEAR', start: `${2030 + Math.floor(i / 12)}-${String(i % 12 + 1).padStart(2, '0')}`,

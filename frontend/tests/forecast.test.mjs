@@ -741,10 +741,11 @@ test('a save that leaves cycles alone adopts an event list changed elsewhere', a
   });
   mountForecast();
   await ready();
-  edit(horizonLabel, '6');
+  edit(/^Normal growth rate/, '2,5');
   const save = screen.getByRole('button', { name: 'Save', exact: true });
   fireEvent.click(save);
   await screen.findByText('Saved.');
+  assert.equal(writes[0].rates.NORMAL, '2.50');
   assert.equal(Object.hasOwn(writes[0], 'cycles'), false);
   assert.equal(text(screen.getByTestId('forecast-cycle-count')), '0 bear markets · 1 bull market');
   assert.equal(screen.getByLabelText('Bull market 1 start year').value, '2030');

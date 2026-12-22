@@ -158,4 +158,94 @@ for (const theme of themes) {
     expect(unexpected).toEqual([]);
     expect(errors).toEqual([]);
   });
+
+  test(`${theme} Advanced forecast fits and shades the active event months`, async ({ page }) => {
+    await page.addInitScript(value => localStorage.setItem('holdings.theme', value), theme);
+    const unexpected = await mockAPI(page);
+    const errors = captureBrowserErrors(page);
+    await page.route('**/api/portfolios/1/forecast-settings', route => route.fulfill({ json: {
+      scenario: 'REALISTIC',
+      rates: { OPTIMISTIC: '7.00', REALISTIC: '5.00', NORMAL: '2.00', PESSIMISTIC: '-3.00' },
+      savings: [], horizonYears: 5, model: 'SIMPLE', cycles: null,
+    } }));
+    await page.goto('/portfolios/1/forecast');
+    await ready(page, 'forecast');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    const label = `${theme}/${page.viewportSize().width}px`;
+    const simple = page.getByRole('radio', { name: 'Simple', exact: true });
+    const advanced = page.getByRole('radio', { name: 'Advanced', exact: true });
+    const plot = page.getByRole('group', { name: 'Forecast chart', exact: true });
+    const areas = plot.locator('.forecast-cycle-area');
+    const bear = plot.locator('.forecast-cycle-area.is-bear .recharts-reference-area-rect');
+    const bull = plot.locator('.forecast-cycle-area.is-bull .recharts-reference-area-rect');
+    await expect(simple).toBeChecked();
+    await expect(areas).toHaveCount(0);
+    await simple.press('ArrowRight');
+    await expect(advanced).toBeChecked();
+    await expect(advanced).toBeFocused();
+    await expect(page.getByTestId('forecast-cycle-count')).toHaveText('8 bear markets · 8 bull markets');
+    await expect(page.getByTestId('forecast-cycle-legend')).toContainText('Shaded periods');
+    await expect(areas).toHaveCount(2);
+    await expect(bear).toBeVisible();
+    await expect(bull).toBeVisible();
+    await assertNoOverflow(page, `${label}/Advanced defaults`);
+
+    const paint = loc => loc.evaluate(area => {
+      const style = getComputedStyle(area);
+      const { width, height } = area.getBoundingClientRect();
+      return { fill: style.fill, opacity: Number(style.fillOpacity), width, height };
+    });
+    const bearPaint = await paint(bear);
+    const bullPaint = await paint(bull);
+    for (const area of [bearPaint, bullPaint]) {
+      expect(area.width, label).toBeGreaterThan(10);
+      expect(area.height, label).toBeGreaterThan(100);
+      expect(area.fill, label).not.toBe('none');
+      expect(area.opacity, label).toBeGreaterThan(0);
+    }
+    expect(bearPaint.fill, label).not.toBe(bullPaint.fill);
+
+    const bearStripe = plot.locator('.forecast-cycle-stripe[data-kind="BEAR"]');
+    const bullStripe = plot.locator('.forecast-cycle-stripe[data-kind="BULL"]');
+    const swatches = page.getByTestId('forecast-cycle-legend');
+    await expect(bearStripe).toHaveCSS('stroke-dasharray', 'none');
+    await expect(bullStripe).not.toHaveCSS('stroke-dasharray', 'none');
+    for (const [stripe, swatch, pattern] of [
+      [bearStripe, swatches.locator('.is-bear i'), 'solid'],
+      [bullStripe, swatches.locator('.is-bull i'), 'dashed'],
+    ]) {
+      await expect(stripe).toBeVisible();
+      await expect(stripe).toHaveCSS('stroke-opacity', '1');
+      expect((await renderedContrast(stripe, 'stroke')).ratio, label).toBeGreaterThanOrEqual(3);
+      await expect(swatch).toHaveCSS('border-top-style', pattern);
+      await expect(swatch).toHaveCSS('border-top-color', await stripe.evaluate(path => getComputedStyle(path).stroke));
+    }
+
+    await plot.scrollIntoViewIfNeeded();
+    const box = await bear.boundingBox();
+    const elapsed = Date.parse('2027-02-13') - Date.parse(forecastBasis.asOf);
+    const length = Date.parse('2027-11-13') - Date.parse(forecastBasis.asOf);
+    await page.mouse.move(box.x + box.width * elapsed / length, box.y + box.height / 2);
+    await expect(page.getByTestId('forecast-tooltip-regime')).toHaveText('Bear market, month 3 of 12');
+    await assertNoOverflow(page, `${label}/Advanced tooltip`);
+
+    const percent = page.getByRole('textbox', { name: 'Bear market 1 total decline in percent' });
+    await expect(percent).toHaveValue('−30,00');
+    await percent.fill('31.25');
+    await expect(percent).toBeFocused();
+    await expect(percent).toHaveAttribute('aria-invalid', 'false');
+    await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
+    const add = page.getByRole('button', { name: 'Add bull market', exact: true });
+    await add.click();
+    await expect(percent).toHaveValue('−31,25');
+    await expect(page.getByTestId('forecast-cycle-count')).toHaveText('8 bear markets · 9 bull markets');
+    await expect(page.getByTestId('forecast-cycle-16-outside')).toHaveText('outside the forecast');
+    await assertNoOverflow(page, `${label}/Advanced edited`);
+    await advanced.press('ArrowLeft');
+    await expect(simple).toBeChecked();
+    await expect(areas).toHaveCount(0);
+    await expect(page.getByTestId('forecast-cycles')).toHaveCount(0);
+    expect(unexpected).toEqual([]);
+    expect(errors).toEqual([]);
+  });
 }

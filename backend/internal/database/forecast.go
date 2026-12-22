@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math/big"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -34,7 +35,25 @@ const (
 	ForecastDefaultHorizonYears = 44
 	ForecastMinHorizonYears     = 5
 	ForecastMaxHorizonYears     = 60
+
+	// The forecast model and the market events of the advanced model.
+	ForecastModelSimple   = "SIMPLE"
+	ForecastModelAdvanced = "ADVANCED"
+	CycleBear             = "BEAR"
+	CycleBull             = "BULL"
+
+	ForecastMaxCycles         = 40
+	forecastMinCycleYear      = 2000
+	forecastMaxCycleYear      = 2200
+	forecastMaxCycleMonths    = 240
+	forecastMinCyclePercentE2 = 1     // 0.01 %
+	forecastMaxBearPercentE2  = 9999  // 99.99 %
+	forecastMaxBullPercentE2  = 10000 // 100.00 %
 )
+
+// clearCyclesSQL removes all saved events of one portfolio (one ? argument: the
+// portfolio id). It runs before a new list is inserted and when the list is reset.
+const clearCyclesSQL = "DELETE FROM forecast_cycles WHERE portfolio_id = ?"
 
 var forecastScenarios = []string{ForecastOptimistic, ForecastRealistic, ForecastNormal, ForecastPessimistic}
 
@@ -247,6 +266,70 @@ type ForecastSettings struct {
 	// HorizonYears is the forecast length in whole years. It is always set in a
 	// response; on a PUT, nil (omitted or null) keeps the stored value.
 	HorizonYears *int `json:"horizonYears"`
+	// Model is SIMPLE or ADVANCED. It is always set in a response; on a PUT, nil
+	// (omitted or null) keeps the stored value.
+	Model *string `json:"model"`
+	// Cycles are the market events of the advanced model, sorted by start. In a
+	// response nil (JSON null) means the user never saved a list and the frontend
+	// shows its default schedule; otherwise it is the saved list, possibly empty.
+	// On a PUT, omitted keeps the stored list, null resets it to "never saved"
+	// and an array (also an empty one) replaces it.
+	Cycles []ForecastCycle `json:"cycles"`
+	// cyclesNull is set by UnmarshalJSON for an explicit "cycles": null.
+	cyclesNull bool
+}
+
+// ForecastCycle is one bear or bull market. Start is "YYYY-MM"; Percent is the
+// total decline of a bear market or the growth p.a. of a bull market, with two
+// decimals.
+type ForecastCycle struct {
+	Kind           string `json:"kind"`
+	Start          string `json:"start"`
+	DurationMonths int    `json:"durationMonths"`
+	Percent        string `json:"percent"`
+}
+
+// UnmarshalJSON decodes an event strictly: unknown keys and a durationMonths
+// that is not a JSON number (or null) are body errors. A number that is no whole
+// number, or too large for int, becomes an out-of-range duration that
+// parseForecastSettings reports as the field error cycles[i].durationMonths.
+func (c *ForecastCycle) UnmarshalJSON(b []byte) error {
+	type plain ForecastCycle
+	aux := struct {
+		plain
+		DurationMonths durationInput `json:"durationMonths"`
+	}{}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&aux); err != nil {
+		return err
+	}
+	*c = ForecastCycle(aux.plain)
+	c.DurationMonths = int(aux.DurationMonths)
+	return nil
+}
+
+// durationInput decodes an event's durationMonths. Any JSON number or null is
+// accepted here; whether it is a whole number from 1 to 240 is a field check, so
+// 1.5, 1e2 and a value beyond int all read as 0 (out of range).
+type durationInput int
+
+func (d *durationInput) UnmarshalJSON(b []byte) error {
+	switch {
+	case string(b) == "null":
+		*d = 0
+	case isInteger(b):
+		n, err := strconv.ParseInt(string(b), 10, strconv.IntSize)
+		if err != nil {
+			n = 0
+		}
+		*d = durationInput(n)
+	case len(b) > 0 && (b[0] == '-' || (b[0] >= '0' && b[0] <= '9')):
+		*d = 0
+	default:
+		return fmt.Errorf("durationMonths must be a number")
+	}
+	return nil
 }
 
 // horizonInput decodes horizonYears: a JSON integer only. One too large for int
@@ -283,7 +366,8 @@ func (s *ForecastSettings) UnmarshalJSON(b []byte) error {
 	type plain ForecastSettings
 	aux := struct {
 		plain
-		HorizonYears *horizonInput `json:"horizonYears"` // nil: omitted or null
+		HorizonYears *horizonInput   `json:"horizonYears"` // nil: omitted or null
+		Cycles       json.RawMessage `json:"cycles"`       // empty: omitted; "null": reset
 	}{}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
@@ -295,6 +379,20 @@ func (s *ForecastSettings) UnmarshalJSON(b []byte) error {
 	if aux.HorizonYears != nil {
 		n := int(*aux.HorizonYears)
 		s.HorizonYears = &n
+	}
+	s.Cycles, s.cyclesNull = nil, false
+	switch raw := bytes.TrimSpace(aux.Cycles); {
+	case len(raw) == 0:
+	case string(raw) == "null":
+		s.cyclesNull = true
+	default:
+		list := []ForecastCycle{}
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&list); err != nil {
+			return err
+		}
+		s.Cycles = list
 	}
 	return nil
 }
@@ -344,7 +442,105 @@ type forecastParsed struct {
 	scenario string
 	rates    map[string]int64
 	savings  []struct{ id, amount int64 }
-	horizon  *int // nil: keep the stored value
+	horizon  *int    // nil: keep the stored value
+	model    *string // nil: keep the stored value
+	cycles   cyclesChange
+}
+
+// cyclesChange is what a PUT does to the saved event list.
+type cyclesChange struct {
+	mode  cyclesMode
+	items []parsedCycle // sorted by start; for cyclesReplace
+}
+
+type cyclesMode int
+
+const (
+	cyclesKeep cyclesMode = iota
+	cyclesReset
+	cyclesReplace
+)
+
+type parsedCycle struct {
+	kind, start       string
+	months, percentE2 int
+}
+
+var (
+	cycleStartPattern = regexp.MustCompile(`^([0-9]{4})-(0[1-9]|1[0-2])$`)
+	percentPattern    = regexp.MustCompile(`^[0-9]{1,3}(\.[0-9]{1,2})?$`)
+)
+
+// monthIndex is the month number of a "YYYY-MM" start, counted from year 0.
+func monthIndex(ym string) int {
+	y, _ := strconv.Atoi(ym[:4])
+	m, _ := strconv.Atoi(ym[5:7])
+	return y*12 + m - 1
+}
+
+func cycleName(c parsedCycle) string {
+	return fmt.Sprintf("the %d-month %s market starting %s", c.months, strings.ToLower(c.kind), c.start)
+}
+
+// parseCycles validates the events one by one, the count and the overlaps,
+// writing field errors, and returns the valid events sorted by start.
+func parseCycles(in []ForecastCycle, fields map[string]string) []parsedCycle {
+	if len(in) > ForecastMaxCycles {
+		fields["cycles"] = fmt.Sprintf("Use at most %d events.", ForecastMaxCycles)
+	}
+	var out []parsedCycle
+	var whole []parsedCycle // events with a valid start and duration, for the overlap check
+	for i, c := range in {
+		key := fmt.Sprintf("cycles[%d].", i)
+		p := parsedCycle{kind: c.Kind, start: c.Start, months: c.DurationMonths}
+		kindOK := c.Kind == CycleBear || c.Kind == CycleBull
+		if !kindOK {
+			fields[key+"kind"] = "Choose a bear or a bull market."
+		}
+		startOK := false
+		if m := cycleStartPattern.FindStringSubmatch(c.Start); m != nil {
+			y, _ := strconv.Atoi(m[1])
+			startOK = y >= forecastMinCycleYear && y <= forecastMaxCycleYear
+		}
+		if !startOK {
+			fields[key+"start"] = fmt.Sprintf("Enter a start month from %d-01 to %d-12.", forecastMinCycleYear, forecastMaxCycleYear)
+		}
+		monthsOK := c.DurationMonths >= 1 && c.DurationMonths <= forecastMaxCycleMonths
+		if !monthsOK {
+			fields[key+"durationMonths"] = fmt.Sprintf("Enter a whole number of months from 1 to %d.", forecastMaxCycleMonths)
+		}
+		maxPercent, hint := forecastMaxBullPercentE2, "0.01 to 100"
+		if c.Kind == CycleBear {
+			maxPercent, hint = forecastMaxBearPercentE2, "0.01 to 99.99"
+		}
+		percentOK := false
+		if percentPattern.MatchString(c.Percent) {
+			n, ok := parseE2(c.Percent)
+			percentOK = ok && n >= forecastMinCyclePercentE2 && n <= int64(maxPercent)
+			p.percentE2 = int(n)
+		}
+		if !percentOK {
+			fields[key+"percent"] = "Enter " + hint + " with up to 2 decimals."
+		}
+		if kindOK && startOK && monthsOK {
+			whole = append(whole, p)
+		}
+		if kindOK && startOK && monthsOK && percentOK {
+			out = append(out, p)
+		}
+	}
+	sort.SliceStable(whole, func(i, j int) bool { return whole[i].start < whole[j].start })
+	if _, taken := fields["cycles"]; !taken {
+		for i := 1; i < len(whole); i++ {
+			a, b := whole[i-1], whole[i]
+			if monthIndex(a.start)+a.months > monthIndex(b.start) {
+				fields["cycles"] = fmt.Sprintf("Events must not overlap: %s overlaps %s.", cycleName(a), cycleName(b))
+				break
+			}
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].start < out[j].start })
+	return out
 }
 
 func forecastInvalid(fields map[string]string) error {
@@ -378,6 +574,18 @@ func parseForecastSettings(in ForecastSettings) (forecastParsed, error) {
 	}
 	if h := in.HorizonYears; h != nil && (*h < ForecastMinHorizonYears || *h > ForecastMaxHorizonYears) {
 		fields["horizonYears"] = fmt.Sprintf("Enter a whole number of years from %d to %d.", ForecastMinHorizonYears, ForecastMaxHorizonYears)
+	}
+	if in.Model != nil {
+		out.model = in.Model
+		if *in.Model != ForecastModelSimple && *in.Model != ForecastModelAdvanced {
+			fields["model"] = "Choose the Simple or the Advanced model."
+		}
+	}
+	switch {
+	case in.Cycles != nil:
+		out.cycles = cyclesChange{mode: cyclesReplace, items: parseCycles(in.Cycles, fields)}
+	case in.cyclesNull:
+		out.cycles.mode = cyclesReset
 	}
 	if in.Savings == nil {
 		fields["savings"] = "Send the savings list, empty ([]) for none."
@@ -426,7 +634,8 @@ type forecastQuerier interface {
 
 func readForecastSettings(ctx context.Context, q forecastQuerier, id int64) (ForecastSettings, error) {
 	horizon := ForecastDefaultHorizonYears
-	out := ForecastSettings{Scenario: ForecastRealistic, Savings: []ForecastSaving{}, HorizonYears: &horizon}
+	model := ForecastModelSimple
+	out := ForecastSettings{Scenario: ForecastRealistic, Savings: []ForecastSaving{}, HorizonYears: &horizon, Model: &model}
 	rates := map[string]int64{}
 	for k, v := range forecastDefaultRatesE2 {
 		rates[k] = v
@@ -443,6 +652,11 @@ func readForecastSettings(ctx context.Context, q forecastQuerier, id int64) (For
 		}
 	}
 	out.Rates = ForecastRates{signedE2(rates[ForecastOptimistic]), signedE2(rates[ForecastRealistic]), signedE2(rates[ForecastNormal]), signedE2(rates[ForecastPessimistic])}
+	cycles, err := readForecastModel(ctx, q, id, &model)
+	if err != nil {
+		return out, err
+	}
+	out.Cycles = cycles
 	rows, err := q.QueryContext(ctx, `SELECT instrument_id,amount_e2 FROM forecast_savings WHERE portfolio_id=? ORDER BY instrument_id`, id)
 	if err != nil {
 		return out, err
@@ -456,6 +670,78 @@ func readForecastSettings(ctx context.Context, q forecastQuerier, id int64) (For
 		out.Savings = append(out.Savings, ForecastSaving{InstrumentID: instrument, Amount: signedE2(amount)})
 	}
 	return out, rows.Err()
+}
+
+// readForecastModel reads the model into model and returns the saved events:
+// nil when the user never saved a list, otherwise the list sorted by start
+// (never nil, possibly empty).
+func readForecastModel(ctx context.Context, q forecastQuerier, id int64, model *string) ([]ForecastCycle, error) {
+	var saved int
+	err := q.QueryRowContext(ctx, `SELECT model,cycles_saved FROM forecast_model WHERE portfolio_id=?`, id).Scan(model, &saved)
+	if err == sql.ErrNoRows || (err == nil && saved == 0) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.QueryContext(ctx, `SELECT kind,start_ym,duration_months,percent_e2 FROM forecast_cycles WHERE portfolio_id=? ORDER BY start_ym`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	list := []ForecastCycle{}
+	for rows.Next() {
+		var c ForecastCycle
+		var e2 int64
+		if err := rows.Scan(&c.Kind, &c.Start, &c.DurationMonths, &e2); err != nil {
+			return nil, err
+		}
+		c.Percent = signedE2(e2)
+		list = append(list, c)
+	}
+	return list, rows.Err()
+}
+
+// writeForecastModel applies the model and event changes of a PUT inside the
+// save's transaction: omitted fields keep what is stored.
+func writeForecastModel(ctx context.Context, c *sql.Conn, id int64, p forecastParsed) error {
+	model, saved, exists := ForecastModelSimple, 0, true
+	err := c.QueryRowContext(ctx, `SELECT model,cycles_saved FROM forecast_model WHERE portfolio_id=?`, id).Scan(&model, &saved)
+	if err == sql.ErrNoRows {
+		exists = false
+	} else if err != nil {
+		return err
+	}
+	hadList := saved == 1
+	if p.model != nil {
+		model = *p.model
+	}
+	switch p.cycles.mode {
+	case cyclesReset:
+		saved = 0
+	case cyclesReplace:
+		saved = 1
+	}
+	if exists || model != ForecastModelSimple || saved != 0 {
+		if _, err := c.ExecContext(ctx, `INSERT INTO forecast_model(portfolio_id,model,cycles_saved) VALUES(?,?,?) ON CONFLICT(portfolio_id) DO UPDATE SET model=excluded.model,cycles_saved=excluded.cycles_saved`, id, model, saved); err != nil {
+			return err
+		}
+	}
+	if p.cycles.mode == cyclesKeep {
+		return nil
+	}
+	// Event rows exist only while a list is saved, so a first save has nothing to clear.
+	if hadList {
+		if _, err := c.ExecContext(ctx, clearCyclesSQL, id); err != nil {
+			return err
+		}
+	}
+	for _, ev := range p.cycles.items {
+		if _, err := c.ExecContext(ctx, `INSERT INTO forecast_cycles(portfolio_id,start_ym,kind,duration_months,percent_e2) VALUES(?,?,?,?,?)`, id, ev.start, ev.kind, ev.months, ev.percentE2); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // SaveForecastSettings validates and atomically replaces the whole setting of a
@@ -507,6 +793,9 @@ func (s *Store) SaveForecastSettings(ctx context.Context, user string, id int64,
 			if _, err := c.ExecContext(ctx, `INSERT INTO forecast_savings(portfolio_id,instrument_id,amount_e2) VALUES(?,?,?)`, id, sv.id, sv.amount); err != nil {
 				return err
 			}
+		}
+		if err := writeForecastModel(ctx, c, id, p); err != nil {
+			return err
 		}
 		saved, err = readForecastSettings(ctx, c, id)
 		return err

@@ -10,11 +10,12 @@ for (const key of ['window', 'document', 'HTMLElement', 'SVGElement', 'Node', 'M
 globalThis.self = dom.window;
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: dom.window.navigator });
 globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
-const { act, cleanup, fireEvent, render, screen, within } = await import('@testing-library/react');
+const { act, cleanup, fireEvent, render, screen, waitFor, within } = await import('@testing-library/react');
 const { AppRouterContext } = await import('next/dist/shared/lib/app-router-context.shared-runtime.js');
 const { PathnameContext } = await import('next/dist/shared/lib/hooks-client-context.shared-runtime.js');
 const { RouterContext } = await import('next/dist/shared/lib/router-context.shared-runtime.js');
 const { Forecast } = await import('../components/forecast.tsx');
+const { PortfolioUpdatesProvider } = await import('../components/portfolio-updates.tsx');
 const { PortfolioWorkspace } = await import('../components/portfolio-workspace.tsx');
 const { chartPeriodStorageKey } = await import('../lib/chart-range.ts');
 
@@ -62,7 +63,7 @@ const tileHeadings = () => within(screen.getByRole('list', { name: 'Projection b
 
 function fetchForecast(t, { data = basis, settings = defaults, put } = {}) {
   return t.mock.method(globalThis, 'fetch', async (url, init) => {
-    if (url.endsWith('/api/portfolios/8/forecast')) return json(data);
+    if (url.endsWith('/api/portfolios/8/forecast')) return json(typeof data === 'function' ? data() : data);
     if (url.endsWith('/api/portfolios/8/forecast-settings')) {
       if (init.method === 'PUT') {
         assert.ok(put, 'unexpected forecast settings write');
@@ -178,7 +179,7 @@ test('validates drafts and saves the selected scenario and normalized amounts as
   assert.deepEqual(writes, [{
     scenario: 'NORMAL', rates: { ...defaults.rates, NORMAL: '-2.50' },
     savings: [{ instrumentId: 1, amount: '123.45' }],
-    horizonYears: 44,
+    horizonYears: 44, model: 'SIMPLE',
   }]);
   assert.equal(save.disabled, true);
 });
@@ -296,7 +297,7 @@ test('a saved forecast length controls the live chart, milestones and paginated 
 
   fireEvent.click(save);
   await screen.findByText('Saved.');
-  assert.deepEqual(writes, [{ ...defaults, horizonYears: 5 }]);
+  assert.deepEqual(writes, [{ ...defaults, horizonYears: 5, model: 'SIMPLE' }]);
   assert.equal(save.disabled, true);
   view.unmount();
   mountForecast();
@@ -509,4 +510,295 @@ test('a later successful basis response leaves a settings load error visible', a
   await screen.findByRole('alert');
   await act(async () => resolveBasis(json(basis)));
   assert.match(screen.queryByRole('alert')?.textContent ?? '', /Forecast settings are unavailable/);
+});
+
+test('switching from Simple changes the live forecast and saves Advanced without copying the defaults', async t => {
+  let saved = { ...defaults, horizonYears: 5, model: 'SIMPLE', cycles: null };
+  const writes = [];
+  fetchForecast(t, {
+    settings: () => saved,
+    put: body => { writes.push(body); saved = { ...saved, ...body }; return json(saved); },
+  });
+  const mounted = mountForecast();
+  await ready();
+  const simple = screen.getByRole('radio', { name: 'Simple', exact: true });
+  const advanced = screen.getByRole('radio', { name: 'Advanced', exact: true });
+  const save = screen.getByRole('button', { name: 'Save', exact: true });
+  assert.equal(simple.checked, true);
+  assert.ok(!screen.queryByTestId('forecast-cycles'));
+  assert.ok(!screen.queryByTestId('forecast-cycle-legend'));
+  assert.equal(save.disabled, true);
+  const simpleTotals = totals();
+  assert.deepEqual(simpleTotals, ['240,00 €', '241,00 €']);
+
+  fireEvent.click(advanced);
+  assert.equal(advanced.checked, true);
+  assert.equal(text(screen.getByTestId('forecast-cycle-count')), '8 bear markets · 8 bull markets');
+  assert.match(text(screen.getByTestId('forecast-cycle-legend')), /Shaded periods are market events/);
+  assert.deepEqual(totals(), ['240,00 €', '232,97 €']);
+  assert.equal(text(screen.getByTestId('forecast-cycle-2-outside')), 'outside the forecast');
+  assert.deepEqual(writes, []);
+  fireEvent.click(save);
+  await screen.findByText('Saved.');
+  assert.deepEqual(writes, [{ ...defaults, horizonYears: 5, model: 'ADVANCED' }]);
+
+  mounted.unmount();
+  mountForecast();
+  await ready();
+  assert.equal(screen.getByRole('radio', { name: 'Advanced', exact: true }).checked, true);
+  assert.deepEqual(totals(), ['240,00 €', '232,97 €']);
+  assert.equal(screen.getByRole('button', { name: 'Save', exact: true }).disabled, true);
+});
+
+test('the Advanced event editor adds, edits, validates, removes and resets absolute months', async t => {
+  let saved = { ...defaults, savings: [{ instrumentId: 2, amount: '50.00' }], horizonYears: 5, model: 'ADVANCED', cycles: [] };
+  const writes = [];
+  fetchForecast(t, {
+    data: { ...basis, items: [item, unheld] },
+    settings: () => saved,
+    put: body => { writes.push(body); saved = { ...saved, ...body }; return json(saved); },
+  });
+  mountForecast();
+  await ready();
+  const count = screen.getByTestId('forecast-cycle-count');
+  const save = screen.getByRole('button', { name: 'Save', exact: true });
+  const change = (field, value) => fireEvent.change(field, { target: { value } });
+  const invested = () => tileValues(2031)[0];
+  assert.equal(invested(), '3.067,89 €');
+  assert.match(text(count), /0 bear markets.*0 bull markets/);
+  fireEvent.click(screen.getByRole('button', { name: 'Add bear market' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Add bull market' }));
+  assert.equal(text(count), '1 bear market · 1 bull market');
+  assert.equal(screen.getByLabelText('Bear market 1 start month').value, '12');
+  assert.equal(screen.getByLabelText('Bear market 1 start year').value, '2026');
+  assert.equal(screen.getByLabelText('Bear market 1 total decline in percent').value, '−30,00');
+  const bullMonth = screen.getByLabelText('Bull market 1 start month');
+  const bullYear = screen.getByLabelText('Bull market 1 start year');
+  assert.equal(bullMonth.value, '12');
+  assert.equal(bullYear.value, '2027');
+  assert.equal(screen.getByLabelText('Bull market 1 growth in percent per year').value, '20,00');
+  assert.equal(text(screen.getByTestId('forecast-cycle-1-end')), 'ends Nov 2030');
+  assert.equal(save.disabled, false);
+
+  const duration = screen.getByLabelText(/Bear market 1 duration/);
+  const percent = screen.getByLabelText('Bear market 1 total decline in percent');
+  for (const [field, invalid, valid, message] of [
+    [duration, '241', '12', /1 to 240/],
+    [bullYear, '1999', '2027', /2000 to 2200/],
+    [percent, '100', '−35,25', /99,99/],
+  ]) {
+    change(field, invalid);
+    assert.equal(field.getAttribute('aria-invalid'), 'true');
+    assert.match(text(document.getElementById(field.getAttribute('aria-describedby'))), message);
+    assert.equal(save.disabled, true);
+    assert.equal(invested(), '3.067,89 €');
+    assert.ok(table().getByRole('columnheader', { name: 'BET', exact: true }));
+    fireEvent.click(save);
+    assert.deepEqual(writes, []);
+    change(field, valid);
+    assert.equal(field.getAttribute('aria-invalid'), 'false');
+  }
+  change(bullMonth, '11');
+  assert.match(text(screen.getByTestId('forecast-cycle-0-overlap')), /Bull market 1/);
+  assert.match(text(screen.getByTestId('forecast-cycle-1-overlap')), /Bear market 1/);
+  assert.equal(save.disabled, true);
+  assert.equal(invested(), '3.067,89 €');
+  change(bullMonth, '12');
+  assert.equal(save.disabled, false);
+  fireEvent.click(screen.getByRole('button', { name: 'Remove Bull market 1' }));
+  assert.equal(text(count), '1 bear market · 0 bull markets');
+  fireEvent.click(save);
+  await screen.findByText('Saved.');
+  assert.deepEqual(writes[0].cycles, [{ kind: 'BEAR', start: '2026-12', durationMonths: 12, percent: '35.25' }]);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Reset to default schedule' }));
+  assert.equal(text(count), '8 bear markets · 8 bull markets');
+  assert.equal(save.disabled, false);
+  fireEvent.click(save);
+  await screen.findByText('Saved.');
+  assert.equal(writes[1].cycles, null);
+  assert.equal(save.disabled, true);
+});
+
+test('editing one untouched event writes the complete schedule as absolute calendar months', async t => {
+  const writes = [];
+  fetchForecast(t, {
+    settings: { ...defaults, horizonYears: 5, model: 'ADVANCED', cycles: null },
+    put: body => { writes.push(body); return json(body); },
+  });
+  mountForecast();
+  await ready();
+  const percent = screen.getByRole('textbox', { name: 'Bear market 1 total decline in percent' });
+  fireEvent.change(percent, { target: { value: '31' } });
+  fireEvent.blur(percent);
+  assert.equal(percent.value, '−31,00');
+  fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }));
+  await screen.findByText('Saved.');
+  assert.equal(writes[0].cycles.length, 16);
+  assert.deepEqual(writes[0].cycles[0], { kind: 'BEAR', start: '2026-12', durationMonths: 12, percent: '31.00' });
+  assert.deepEqual(writes[0].cycles.at(-1), { kind: 'BULL', start: '2063-12', durationMonths: 36, percent: '22.91' });
+});
+
+test('a reverted default schedule follows a new forecast month without rewriting an active edit', async t => {
+  let asOf = '2026-12-15';
+  fetchForecast(t, {
+    data: () => ({ ...basis, asOf }),
+    settings: { ...defaults, horizonYears: 5, model: 'ADVANCED', cycles: null },
+  });
+  const tree = activeTab => React.createElement(PortfolioUpdatesProvider, { activeTab },
+    React.createElement(AppRouterContext.Provider, { value: router }, React.createElement(Forecast, { id: '8' })));
+  const mounted = render(tree('forecast'));
+  await ready();
+  const percent = screen.getByLabelText('Bear market 1 total decline in percent');
+  act(() => percent.focus());
+  fireEvent.change(percent, { target: { value: '31' } });
+  fireEvent.change(percent, { target: { value: '30' } });
+  assert.equal(percent.value, '30');
+  fireEvent.change(percent, { target: { value: '30,5' } });
+  assert.equal(percent.value, '30,5');
+  fireEvent.change(percent, { target: { value: '30' } });
+  act(() => percent.blur());
+  assert.equal(screen.getByLabelText('Bear market 1 total decline in percent').value, '−30,00');
+  assert.equal(screen.getByRole('button', { name: 'Save', exact: true }).disabled, true);
+  assert.equal(text(screen.getByTestId('forecast-save-state')), '');
+
+  asOf = '2027-01-15';
+  mounted.rerender(tree('dashboard'));
+  mounted.rerender(tree('forecast'));
+  await waitFor(() => assert.equal(screen.getByLabelText('Bear market 1 start month').value, '1'));
+  assert.equal(screen.getByLabelText('Bear market 1 start year').value, '2027');
+});
+
+test('invalid event fields keep the live projection of a savings-only portfolio', async t => {
+  fetchForecast(t, {
+    data: { ...basis, items: [unheld], invested: '0.00', dividendsReceived: '0.00' },
+    settings: {
+      ...defaults, horizonYears: 5, model: 'ADVANCED', savings: [{ instrumentId: 2, amount: '50.00' }],
+      cycles: [{ kind: 'BEAR', start: '2050-01', durationMonths: 12, percent: '30.00' }],
+    },
+  });
+  mountForecast();
+  await ready();
+  const before = tileValues(2031);
+  const tableBefore = totals();
+  assert.equal(before[0], '3.000,00 €');
+  edit('Bear market 1 total decline in percent', '');
+  assert.ok(screen.getByTestId('forecast-chart'));
+  assert.ok(!screen.queryByTestId('forecast-empty'));
+  assert.deepEqual(tileValues(2031), before);
+  assert.deepEqual(totals(), tableBefore);
+  assert.equal(screen.getByRole('button', { name: 'Save', exact: true }).disabled, true);
+});
+
+test('leaving an event row normalizes its percent and moves it into chronological order', async t => {
+  const writes = [];
+  fetchForecast(t, {
+    settings: {
+      ...defaults, horizonYears: 5, model: 'ADVANCED',
+      cycles: [
+        { kind: 'BEAR', start: '2026-12', durationMonths: 12, percent: '30.00' },
+        { kind: 'BULL', start: '2028-01', durationMonths: 12, percent: '20.00' },
+      ],
+    },
+    put: body => { writes.push(body); return json(body); },
+  });
+  mountForecast();
+  await ready();
+  const save = screen.getByRole('button', { name: 'Save', exact: true });
+  const orderedKinds = () => within(screen.getByRole('list', { name: 'Market events' }))
+    .getAllByRole('listitem').map(row => row.getAttribute('data-kind'));
+  edit('Bear market 1 start year', '2031');
+  const bear = screen.getByRole('textbox', { name: 'Bear market 1 total decline in percent' });
+  fireEvent.change(bear, { target: { value: '-31.5' } });
+  assert.equal(bear.value, '-31.5');
+  assert.deepEqual(orderedKinds(), ['BEAR', 'BULL']);
+  fireEvent.blur(bear, { relatedTarget: save });
+  assert.deepEqual(orderedKinds(), ['BULL', 'BEAR']);
+  assert.equal(screen.getByTestId('forecast-cycle-1-percent').value, '−31,50');
+
+  const bull = screen.getByRole('textbox', { name: 'Bull market 1 growth in percent per year' });
+  fireEvent.change(bull, { target: { value: '21.555' } });
+  fireEvent.blur(bull, { relatedTarget: save });
+  assert.equal(bull.value, '21.555');
+  assert.equal(save.disabled, true);
+  fireEvent.change(bull, { target: { value: '21.7' } });
+  fireEvent.blur(bull, { relatedTarget: save });
+  assert.equal(bull.value, '21,70');
+  fireEvent.click(save);
+  await screen.findByText('Saved.');
+  assert.deepEqual(writes[0].cycles, [
+    { kind: 'BULL', start: '2028-01', durationMonths: 12, percent: '21.70' },
+    { kind: 'BEAR', start: '2031-12', durationMonths: 12, percent: '31.50' },
+  ]);
+});
+
+test('a save that leaves cycles alone adopts an event list changed elsewhere', async t => {
+  const elsewhere = [{ kind: 'BULL', start: '2030-01', durationMonths: 18, percent: '21.70' }];
+  const writes = [];
+  fetchForecast(t, {
+    settings: { ...defaults, horizonYears: 5, model: 'ADVANCED', cycles: null },
+    put: body => { writes.push(body); return json({ ...body, cycles: elsewhere }); },
+  });
+  mountForecast();
+  await ready();
+  edit(/^Normal growth rate/, '2,5');
+  const save = screen.getByRole('button', { name: 'Save', exact: true });
+  fireEvent.click(save);
+  await screen.findByText('Saved.');
+  assert.equal(writes[0].rates.NORMAL, '2.50');
+  assert.equal(Object.hasOwn(writes[0], 'cycles'), false);
+  assert.equal(text(screen.getByTestId('forecast-cycle-count')), '0 bear markets · 1 bull market');
+  assert.equal(screen.getByLabelText('Bull market 1 start year').value, '2030');
+  assert.equal(save.disabled, true);
+});
+
+test('a save response leaves cycle edits made while the request was pending in the draft', async t => {
+  const initial = [{ kind: 'BEAR', start: '2026-12', durationMonths: 12, percent: '30.00' }];
+  const elsewhere = [{ kind: 'BULL', start: '2030-01', durationMonths: 18, percent: '21.70' }];
+  const writes = [];
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  fetchForecast(t, {
+    settings: { ...defaults, horizonYears: 5, model: 'ADVANCED', cycles: initial },
+    put: body => {
+      writes.push(body);
+      return writes.length === 1 ? pending.then(() => json({ ...body, cycles: elsewhere })) : json(body);
+    },
+  });
+  mountForecast();
+  await ready();
+  edit(horizonLabel, '6');
+  const save = screen.getByRole('button', { name: 'Save', exact: true });
+  fireEvent.click(save);
+  const percent = screen.getByLabelText('Bear market 1 total decline in percent');
+  fireEvent.change(percent, { target: { value: '38' } });
+  await act(async () => release());
+  assert.equal(Object.hasOwn(writes[0], 'cycles'), false);
+  assert.equal(percent.value, '38');
+  assert.equal(save.disabled, false);
+  fireEvent.click(save);
+  await screen.findByText('Saved.');
+  assert.deepEqual(writes[1].cycles, [{ ...initial[0], percent: '38.00' }]);
+});
+
+test('the Advanced add controls stop at 40 events and re-enable on removal', async t => {
+  const cycles = Array.from({ length: 40 }, (_, i) => ({
+    kind: 'BEAR', start: `${2030 + Math.floor(i / 12)}-${String(i % 12 + 1).padStart(2, '0')}`,
+    durationMonths: 1, percent: '30.00',
+  }));
+  fetchForecast(t, { settings: { ...defaults, horizonYears: 5, model: 'ADVANCED', cycles } });
+  mountForecast();
+  await ready();
+  const bear = screen.getByRole('button', { name: 'Add bear market' });
+  const bull = screen.getByRole('button', { name: 'Add bull market' });
+  const count = screen.getByTestId('forecast-cycle-count');
+  assert.equal(text(count), '40 bear markets · 0 bull markets');
+  assert.equal(bear.disabled, true);
+  assert.equal(bull.disabled, true);
+  fireEvent.click(screen.getByRole('button', { name: 'Remove Bear market 40' }));
+  assert.equal(bear.disabled, false);
+  assert.equal(bull.disabled, false);
+  fireEvent.click(bull);
+  assert.equal(text(count), '39 bear markets · 1 bull market');
+  assert.equal(bull.disabled, true);
 });

@@ -1,13 +1,15 @@
 "use client";
 import Link from "next/link";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { memo, useCallback, type FocusEvent, useEffect, useMemo, useRef, useState } from "react";
+import { Area, AreaChart, CartesianGrid, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api, APIError } from "../lib/api";
 import { chartTickLabel, type ChartRange } from "../lib/chart-range";
 import { instrumentColor, instrumentSlot } from "../lib/colors";
 import {
-  defaultRates, forecastChartData, formatForecastUnits, horizonEnd, horizonMax, horizonMin, parseHorizon, parseRate, parseSaving, project, scenarioLabels, scenarios, settingsBody, settingsHorizon, visibleProjection,
-  type ForecastBasis, type ForecastSettings, type Projection, type Scenario,
+  cycleDurationMax, cycleInWindow, cycleKindLabels, cycleLastMonth, cycleMax, cycleMonthLabel, cycleMonthNames, cycleNames, cycleRegimes, cycleSpans, cyclesPatch, defaultCycles, defaultRates, draftFromCycle,
+  forecastChartData, forecastModelLabels, forecastModels, formatForecastUnits, horizonEnd, horizonMax, horizonMin, newCycleDraft, parseCycleDrafts, parseCyclePercent, parseHorizon, parseRate, parseSaving, project,
+  scenarioLabels, scenarios, settingsBody, settingsCycles, settingsHorizon, sameCycles, settingsModel, showCyclePercent, sortCycles, visibleProjection,
+  type Cycle, type CycleDraft, type CycleKind, type CycleRegime, type CycleSpan, type ForecastBasis, type ForecastModel, type ForecastSettings, type Projection, type Scenario,
 } from "../lib/forecast";
 import { axisEuro, dateLabel } from "../lib/performance";
 import { euro } from "../lib/transactions";
@@ -18,8 +20,13 @@ import { PageSize } from "./table-controls";
 const periodKey = "holdings:forecast-period";
 /** Settings are shown with a decimal comma. */
 const show = (value: string) => value.replace(".", ",");
-type Drafts = { scenario: Scenario; rates: Record<Scenario, string>; savings: Record<number, string>; horizon: string };
+/** `cycles` null: the untouched default schedule, which follows today's date. The first edit turns it into a list of absolute months. */
+type Drafts = { scenario: Scenario; rates: Record<Scenario, string>; savings: Record<number, string>; horizon: string; model: ForecastModel; cycles: CycleDraft[] | null };
+let draftKey = 0;
+const nextKey = () => ++draftKey;
 const fromSettings = (settings: ForecastSettings): Drafts => ({
+  model: settingsModel(settings),
+  cycles: settingsCycles(settings)?.map(cycle => draftFromCycle(cycle, nextKey())) ?? null,
   scenario: settings.scenario,
   rates: Object.fromEntries(scenarios.map(s => [s, show(settings.rates[s] ?? defaultRates[s])])) as Record<Scenario, string>,
   savings: Object.fromEntries(settings.savings.map(s => [s.instrumentId, show(s.amount)])),
@@ -28,42 +35,59 @@ const fromSettings = (settings: ForecastSettings): Drafts => ({
 const dayTime = (date: string) => Date.parse(`${date}T00:00:00Z`);
 
 /** `view` is the projection with hidden tickers removed: its items are the plotted series and its rows carry the visible total. */
-function ForecastTooltip({ view, k }: { view: Projection; k: number }) {
+function ForecastTooltip({ view, k, regime }: { view: Projection; k: number; regime: CycleRegime | null }) {
   const row = view.rows[k];
   if (!row) return null;
   const shown = view.items;
-  return <div className="chart-tooltip" data-testid="forecast-tooltip">
+  return <div className="chart-tooltip forecast-tooltip" data-testid="forecast-tooltip">
     <strong>{dateLabel(row.date)}</strong>
+    {regime && <p className={`forecast-regime is-${regime.kind.toLowerCase()}`} data-testid="forecast-tooltip-regime">{cycleKindLabels[regime.kind]}, month {regime.month} of {regime.of}</p>}
     {shown.map(item => <p key={item.instrumentId}><i style={{ background: instrumentColor(item.instrumentId) }} />{item.name}: {euro(row.values[item.instrumentId])}</p>)}
     <p><strong>Total: {euro(row.total)}</strong></p>
   </div>;
 }
 
-function ForecastPlot({ view, data, domain, dragging }: { view: Projection; data: ReturnType<typeof forecastChartData>; domain: ChartRange; dragging: boolean }) {
+type BandProps = { x?: number; y?: number; width?: number; height?: number; fill?: string; fillOpacity?: number; clipPath?: string };
+/** An event band: a faint wash plus an opaque stripe along the top edge with end caps, so the interval reads at 3:1 against the surface whatever the wash. Bear is solid, bull dashed. */
+const band = (kind: CycleKind) => function CycleBand({ x = 0, y = 0, width = 0, height = 0, fill, fillOpacity, clipPath }: BandProps) {
+  const color = kind === "BEAR" ? "var(--negative)" : "var(--positive)";
+  return <g clipPath={clipPath}>
+    <rect className="recharts-reference-area-rect" x={x} y={y} width={width} height={height} fill={fill} fillOpacity={fillOpacity} stroke="none" />
+    <path className="forecast-cycle-stripe" data-kind={kind} d={`M${x} ${y + 2}H${x + width}M${x + 1} ${y}V${y + 12}M${x + width - 1} ${y}V${y + 12}`} fill="none" stroke={color} strokeWidth={4} strokeDasharray={kind === "BULL" ? "10 6" : undefined} />
+  </g>;
+};
+const bearBand = band("BEAR"), bullBand = band("BULL");
+
+function ForecastPlot({ view, data, domain, dragging, regimes, spans }: { view: Projection; data: ReturnType<typeof forecastChartData>; domain: ChartRange; dragging: boolean; regimes: (CycleRegime | null)[]; spans: CycleSpan[] }) {
   return <AreaChart data={data} margin={{ top: 30, right: 30, bottom: 10, left: 0 }}>
     <CartesianGrid strokeDasharray="3 3" vertical={false} />
     <XAxis minTickGap={32} tickMargin={10} tick={{ fontSize: 12 }} dataKey="date" type="number" scale="time" domain={domain} allowDataOverflow
       tickFormatter={value => chartTickLabel(value, domain)} />
     <YAxis width="auto" tickFormatter={axisEuro} />
-    <Tooltip active={dragging ? false : undefined} content={({ active, payload, label }) => active && payload?.length && Number(label) >= domain[0] && Number(label) <= domain[1] ? <ForecastTooltip view={view} k={Number(payload[0].payload.k)} /> : null} />
+    <Tooltip active={dragging ? false : undefined} content={({ active, payload, label }) => active && payload?.length && Number(label) >= domain[0] && Number(label) <= domain[1] ? <ForecastTooltip view={view} k={Number(payload[0].payload.k)} regime={regimes[Number(payload[0].payload.k)] ?? null} /> : null} />
     {view.items.map(item => <Area key={item.instrumentId} dataKey={`i${item.instrumentId}`} name={item.name} stackId="forecast" type="linear"
       stroke={instrumentColor(item.instrumentId)} fill={instrumentColor(item.instrumentId)} fillOpacity={0.65} isAnimationActive={false} />)}
+    {spans.map(span => <ReferenceArea key={`${span.index}${span.kind}`} x1={dayTime(view.rows[span.fromK].date)} x2={dayTime(view.rows[span.toK].date)} ifOverflow="hidden" stroke="none"
+      className={`forecast-cycle-area is-${span.kind.toLowerCase()}`} fill={span.kind === "BEAR" ? "var(--negative)" : "var(--positive)"} fillOpacity={0.16} shape={span.kind === "BEAR" ? bearBand : bullBand} />)}
   </AreaChart>;
 }
 
 const noTickers = <div className="chart-empty" role="status" data-testid="forecast-no-tickers">No tickers selected. Use the legend to show a ticker.</div>;
 
 /** The legend owns nothing: `hidden` lives in Forecast and also drives the tiles and the table. */
-function ForecastChart({ projection, view, start, onToggle }: { projection: Projection; view: Projection; start: string; onToggle: (id: number) => void }) {
+function ForecastChart({ projection, view, start, onToggle, cycles }: { projection: Projection; view: Projection; start: string; onToggle: (id: number) => void; cycles: readonly Cycle[] | null }) {
   const data = useMemo(() => forecastChartData(projection), [projection]);
   const bounds: ChartRange = [dayTime(start), dayTime(projection.rows[projection.rows.length - 1].date)];
   const shownIds = new Set(view.items.map(item => item.instrumentId));
+  const regimes = useMemo(() => cycles ? cycleRegimes(start, projection.rows.length - 1, cycles) : [], [cycles, start, projection]);
+  const spans = useMemo(() => cycles ? cycleSpans(start, projection.rows.length - 1, cycles) : [], [cycles, start, projection]);
   return <div data-testid="forecast-chart"><ChartShell title="Projected portfolio value" bounds={bounds} plotLabel="Forecast chart" helpId="forecast-chart-help" defaultPeriod="max" storageKey={periodKey} footer={<>
     <p className="chart-interaction-hint">Toggle tickers to update the chart, tiles and table.</p>
+    {cycles && <p className="forecast-cycle-legend chart-interaction-hint" data-testid="forecast-cycle-legend"><span className="is-bear"><i />Bear market</span> <span className="is-bull"><i />Bull market</span> Shaded periods are market events in the Advanced model.</p>}
     <div className="chart-legend" role="group" aria-label="Chart tickers">{projection.items.map(item => <button key={item.instrumentId} type="button" aria-pressed={shownIds.has(item.instrumentId)} onClick={() => onToggle(item.instrumentId)}><i style={{ background: instrumentColor(item.instrumentId) }} /><span>{item.name}</span></button>)}</div>
   </>}>
     {({ range, dragging }) => view.items.length
-      ? <ResponsiveContainer width="100%" height={340}><ForecastPlot view={view} data={data} domain={range} dragging={dragging} /></ResponsiveContainer>
+      ? <ResponsiveContainer width="100%" height={340}><ForecastPlot view={view} data={data} domain={range} dragging={dragging} regimes={regimes} spans={spans} /></ResponsiveContainer>
       : noTickers}
   </ChartShell></div>;
 }
@@ -149,6 +173,93 @@ const ForecastTable = memo(function ForecastTable({ projection, columns }: { pro
   </section>;
 });
 
+/** An edit that leaves exactly the default schedule, while the server holds none, is untouched again: the defaults keep following the date. */
+function revertsToDefaults(drafts: readonly CycleDraft[], start: string): boolean {
+  const result = parseCycleDrafts(drafts);
+  return result.valid && sameCycles(result.cycles as Cycle[], defaultCycles(start));
+}
+
+const countLabel = (count: number, kind: CycleKind) => `${count} ${kind === "BEAR" ? "bear" : "bull"} market${count === 1 ? "" : "s"}`;
+
+/** The event list of the Advanced model. `drafts` null is the untouched default schedule; any edit turns it into an explicit list. */
+function CycleEditor({ shown, edited, canRevert, result, start, windowMonths, onChange }: {
+  shown: CycleDraft[]; edited: boolean; canRevert: boolean; result: ReturnType<typeof parseCycleDrafts>; start: string; windowMonths: number | null; onChange: (next: CycleDraft[] | null) => void;
+}) {
+  const names = cycleNames(shown.map(draft => draft.kind));
+  const bears = shown.filter(draft => draft.kind === "BEAR").length;
+  const change = (key: number, patch: Partial<CycleDraft>) => onChange(shown.map(draft => draft.key === key ? { ...draft, ...patch } : draft));
+  const add = (kind: CycleKind) => onChange([...shown, newCycleDraft(kind, nextKey(), result.cycles, start)]);
+  // One blur handler for the row (blur bubbles), one onChange: a valid percent is rewritten as shown (−31,50), and once focus leaves the row the rows settle into date order.
+  // Rows keep their place while a field is being edited.
+  const blur = (event: FocusEvent<HTMLLIElement>, key: number) => {
+    let next = shown;
+    if ((event.target as HTMLElement).dataset.field === "percent") {
+      next = next.map(draft => {
+        const parsed = draft.key === key ? parseCyclePercent(draft.kind, draft.percent) : null;
+        const text = parsed?.value ? showCyclePercent(draft.kind, parsed.value) : draft.percent;
+        return text === draft.percent ? draft : { ...draft, percent: text };
+      });
+    }
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null) && !result.errors.some(error => error.start)) {
+      const order = next.map((draft, i) => ({ draft, at: monthKey(result.cycles[i], draft) })).sort((a, b) => a.at - b.at).map(item => item.draft);
+      next = order;
+    }
+    // Only once focus has left the row (never mid-typing, where 30 on the way to 30,5 would match): an edit that ends on exactly the default schedule is untouched again.
+    const left = !event.currentTarget.contains(event.relatedTarget as Node | null);
+    if (left && edited && canRevert && revertsToDefaults(next, start)) onChange(null);
+    else if (next.some((draft, i) => draft !== shown[i])) onChange(next);
+  };
+  const full = shown.length >= cycleMax;
+  return <fieldset className="forecast-cycles" data-testid="forecast-cycles">
+    <legend>Bear and bull markets</legend>
+    <p className="muted forecast-cycle-count" data-testid="forecast-cycle-count" role="status">{countLabel(bears, "BEAR")} · {countLabel(shown.length - bears, "BULL")}</p>
+    <p className="muted forecast-cycle-help">Outside these events the selected scenario's growth applies. A bear market is the total decline over its months, a bull market the growth p.a.{edited ? "" : " This default schedule starts today and moves with the date until you change it."}</p>
+    {result.countError && <small className="field-error" role="alert">{result.countError}</small>}
+    <ul className="forecast-cycle-list" data-testid="forecast-cycle-list" aria-label="Market events">
+      {shown.map((draft, i) => {
+        const cycle = result.cycles[i], errors = result.errors[i], name = names[i], kind = draft.kind.toLowerCase();
+        const outside = !!cycle && windowMonths !== null && !cycleInWindow(start, windowMonths, cycle);
+        const id = `forecast-cycle-${draft.key}`;
+        const fieldError = (field: "start" | "duration" | "percent") => errors[field] && <small className="field-error" id={`${id}-${field}-error`} role="alert" data-testid={`forecast-cycle-${i}-${field}-error`}>{errors[field]}</small>;
+        return <li key={draft.key} className={`forecast-cycle is-${kind}`} data-testid={`forecast-cycle-${i}`} data-kind={draft.kind} onBlur={event => blur(event, draft.key)}>
+          <div className="forecast-cycle-head">
+            <strong data-testid={`forecast-cycle-${i}-name`}>{name}</strong>
+            <span className="muted" data-testid={`forecast-cycle-${i}-end`}>{cycle ? `ends ${cycleMonthLabel(cycleLastMonth(cycle))}` : ""}</span>
+            {outside && <span className="forecast-cycle-outside" data-testid={`forecast-cycle-${i}-outside`}>outside the forecast</span>}
+            <button type="button" className="forecast-cycle-remove" data-testid={`forecast-cycle-${i}-remove`} aria-label={`Remove ${name}`} onClick={() => onChange(shown.filter(item => item.key !== draft.key))}>Remove</button>
+          </div>
+          <div className="forecast-cycle-fields">
+            <div className="forecast-cycle-field forecast-cycle-start"><span aria-hidden="true">Start</span>
+              <div>
+                <select data-testid={`forecast-cycle-${i}-month`} aria-label={`${name} start month`} aria-invalid={!!errors.start} aria-describedby={errors.start ? `${id}-start-error` : undefined} value={draft.month} onChange={event => change(draft.key, { month: event.target.value })}>
+                  {cycleMonthNames.map((month, index) => <option key={month} value={String(index + 1)}>{month}</option>)}
+                </select>
+                <input inputMode="numeric" autoComplete="off" maxLength={4} data-testid={`forecast-cycle-${i}-year`} aria-label={`${name} start year`} aria-invalid={!!errors.start} aria-describedby={errors.start ? `${id}-start-error` : undefined} value={draft.year} onChange={event => change(draft.key, { year: event.target.value })} />
+              </div>
+            </div>
+            <label className="forecast-cycle-field"><span aria-hidden="true">Months</span>
+              <input inputMode="numeric" autoComplete="off" data-testid={`forecast-cycle-${i}-duration`} aria-label={`${name} duration in months, 1 to ${cycleDurationMax}`} aria-invalid={!!errors.duration} aria-describedby={errors.duration ? `${id}-duration-error` : undefined} value={draft.duration} onChange={event => change(draft.key, { duration: event.target.value })} />
+            </label>
+            <label className="forecast-cycle-field"><span aria-hidden="true">{draft.kind === "BEAR" ? "Total decline %" : "Growth p.a. %"}</span>
+              <input inputMode="decimal" autoComplete="off" data-testid={`forecast-cycle-${i}-percent`} aria-label={`${name} ${draft.kind === "BEAR" ? "total decline in percent" : "growth in percent per year"}`} aria-invalid={!!errors.percent} aria-describedby={errors.percent ? `${id}-percent-error` : undefined} value={draft.percent} data-field="percent" onChange={event => change(draft.key, { percent: event.target.value })} />
+            </label>
+          </div>
+          {fieldError("start")}{fieldError("duration")}{fieldError("percent")}
+          {errors.overlap && <small className="field-error" role="alert" data-testid={`forecast-cycle-${i}-overlap`}>{errors.overlap}</small>}
+        </li>;
+      })}
+    </ul>
+    <div className="forecast-cycle-actions">
+      <button type="button" data-testid="forecast-cycle-add-BEAR" disabled={full} onClick={() => add("BEAR")}>Add bear market</button>
+      <button type="button" data-testid="forecast-cycle-add-BULL" disabled={full} onClick={() => add("BULL")}>Add bull market</button>
+      <button type="button" data-testid="forecast-cycles-reset" disabled={!edited} onClick={() => onChange(null)}>Reset to default schedule</button>
+    </div>
+    {full && <small className="muted" role="status">The list is full ({cycleMax} events).</small>}
+  </fieldset>;
+}
+/** Sort key of a row: its parsed start month, or (while unparsable) its place is kept by the caller not settling. */
+const monthKey = (cycle: Cycle | null, draft: CycleDraft) => cycle ? Number(cycle.start.slice(0, 4)) * 12 + Number(cycle.start.slice(5, 7)) : Number(draft.year) * 12 + Number(draft.month);
+
 export function Forecast({ id }: { id: string }) {
   const { revision, activeTab, dividendSyncs } = usePortfolioUpdates();
   const [basis, setBasis] = useState<ForecastBasis | null>(null);
@@ -208,20 +319,38 @@ export function Forecast({ id }: { id: string }) {
   const horizonParsed = useMemo(() => drafts ? parseHorizon(drafts.horizon) : null, [drafts]);
   const horizonError = horizonParsed?.error ?? null;
   const horizonYears = horizonParsed?.value ?? null;
-  const invalid = Object.values(savingErrors).some(Boolean) || Object.values(rateErrors).some(Boolean) || !!horizonError;
-  // No body for an invalid length: nothing is built or sent until the field is valid.
-  const body = useMemo(() => drafts && horizonYears !== null ? settingsBody(drafts.scenario, drafts.rates, effectiveSavings, instrumentIds, horizonYears) : null, [drafts, effectiveSavings, instrumentIds, horizonYears]);
-  const savedBody = useMemo(() => saved ? settingsBody(saved.scenario, saved.rates, Object.fromEntries(saved.savings.map(s => [s.instrumentId, s.amount])), instrumentIds, settingsHorizon(saved)) : null, [saved, instrumentIds]);
+  // Market events: the untouched default schedule (drafts.cycles null) follows the forecast's start date.
+  const asOf = basis?.asOf ?? null;
+  const model = drafts?.model ?? "SIMPLE";
+  const cycleDrafts = drafts?.cycles ?? null;
+  const shownCycles = useMemo(() => cycleDrafts ?? (asOf ? defaultCycles(asOf).map((cycle, i) => draftFromCycle(cycle, -(i + 1))) : []), [cycleDrafts, asOf]);
+  const cycleResult = useMemo(() => parseCycleDrafts(shownCycles), [shownCycles]);
+  // Errors only block saving in the Advanced model; in Simple the editor is hidden and the stored events are left alone.
+  const cyclesInvalid = model === "ADVANCED" && !cycleResult.valid;
+  const savedCycles = useMemo(() => saved ? settingsCycles(saved) : null, [saved]);
+  const cyclesField = useMemo(() => {
+    if (!asOf) return undefined;
+    if (cycleDrafts === null) return cyclesPatch(null, savedCycles, asOf);
+    return cycleResult.valid ? cyclesPatch(cycleResult.cycles as Cycle[], savedCycles, asOf) : undefined;
+  }, [asOf, cycleDrafts, cycleResult, savedCycles]);
+  // The events the chart and the projection use: valid ones that overlap nothing, so a half-typed field never blanks the forecast.
+  const activeCycles = useMemo(() => sortCycles(cycleResult.cycles.filter((cycle, i): cycle is Cycle => cycle !== null && !cycleResult.errors[i].overlap)), [cycleResult]);
+  const cyclesKey = useMemo(() => JSON.stringify(model === "ADVANCED" ? activeCycles : []), [model, activeCycles]);
+  const invalid = Object.values(savingErrors).some(Boolean) || Object.values(rateErrors).some(Boolean) || !!horizonError || cyclesInvalid;
+  // No body for an invalid length or event list: nothing is built or sent until the fields are valid.
+  const body = useMemo(() => drafts && horizonYears !== null && !cyclesInvalid ? settingsBody(drafts.scenario, drafts.rates, effectiveSavings, instrumentIds, horizonYears, drafts.model, cyclesField) : null, [drafts, effectiveSavings, instrumentIds, horizonYears, cyclesInvalid, cyclesField]);
+  const savedBody = useMemo(() => saved ? settingsBody(saved.scenario, saved.rates, Object.fromEntries(saved.savings.map(s => [s.instrumentId, s.amount])), instrumentIds, settingsHorizon(saved), settingsModel(saved)) : null, [saved, instrumentIds]);
   // An invalid length is never sent, so it counts as a change by itself (the saved value is always valid).
   const dirty = !!drafts && !!savedBody && (!body || JSON.stringify(body) !== JSON.stringify(savedBody));
 
   const rate = drafts ? parseRate(drafts.rates[drafts.scenario]).value : null;
-  const savingsKey = useMemo(() => JSON.stringify(body?.savings ?? []), [body]);
+  // The live savings do not depend on whether the length or the event list is valid: an invalid event must never drop another ticker's saving from the chart.
+  const savingsKey = useMemo(() => JSON.stringify(drafts ? settingsBody(drafts.scenario, drafts.rates, effectiveSavings, instrumentIds).savings : []), [drafts?.scenario, drafts?.rates, effectiveSavings, instrumentIds]);
   const liveProjection = useMemo(() => {
     if (!basis || rate === null || horizonYears === null) return null;
     const savings = Object.fromEntries((JSON.parse(savingsKey) as { instrumentId: number; amount: string }[]).map(s => [s.instrumentId, s.amount]));
-    return project({ start: basis.asOf, items: basis.items, rate, savings, invested: basis.invested, dividendsReceived: basis.dividendsReceived, horizonYears });
-  }, [basis, rate, savingsKey, horizonYears]);
+    return project({ start: basis.asOf, items: basis.items, rate, savings, invested: basis.invested, dividendsReceived: basis.dividendsReceived, horizonYears, cycles: JSON.parse(cyclesKey) as Cycle[] });
+  }, [basis, rate, savingsKey, horizonYears, cyclesKey]);
   const projection = liveProjection;
   // One owner for the legend toggles: the chart, the tiles and the table all read them. Ids of items that left the projection are ignored by visibleProjection.
   const [hiddenTickers, setHiddenTickers] = useState<number[]>([]);
@@ -235,12 +364,19 @@ export function Forecast({ id }: { id: string }) {
     // One PUT at a time: an older response must never overwrite newer settings, and edits stay possible meanwhile.
     if (!body || invalid || saveInFlight.current) return;
     saveInFlight.current = true;
+    const sentCycles = cycleDrafts;
     setSaving(true);
     setSaveState({ status: "saving", message: "" });
     try {
       const next = await api<ForecastSettings>(`/api/portfolios/${id}/forecast-settings`, { method: "PUT", body: JSON.stringify(body) });
       // Drafts stay as typed: edits made while the request was in flight must survive. Dirtiness compares normalised values.
       setSaved(next);
+      // The PUT left the stored events alone, so a returned list that differs from what the drafts show was saved elsewhere (another tab). Take it over, unless the events were edited meanwhile.
+      if (body.cycles === undefined && (sentCycles === null || cycleResult.valid)) {
+        const returned = settingsCycles(next);
+        const stale = sentCycles === null ? returned !== null : returned === null || !sameCycles(cycleResult.cycles as Cycle[], returned);
+        if (stale) setDrafts(current => current && current.cycles === sentCycles ? { ...current, cycles: returned?.map(cycle => draftFromCycle(cycle, nextKey())) ?? null } : current);
+      }
       setSaveState({ status: "saved", message: "Saved." });
     } catch (e) {
       const fields = e instanceof APIError ? Object.values(e.details?.fields ?? {}) : [];
@@ -263,6 +399,13 @@ export function Forecast({ id }: { id: string }) {
         {incompleteDividends && <p className="hint forecast-notice" role="status" data-testid="forecast-dividend-notice">Dividend figures may be incomplete. <Link href={`/portfolios/${id}/dividends`}>Sync dividends</Link></p>}
         <div className="forecast-settings">
           <div className="forecast-settings-side">
+          <fieldset className="forecast-model" data-testid="forecast-model">
+            <legend>Model</legend>
+            <div className="forecast-model-options" role="radiogroup" aria-label="Forecast model">
+              {forecastModels.map(value => <label key={value} className="forecast-radio"><input type="radio" name={`forecast-model-${id}`} value={value} data-testid={`forecast-model-${value}`} checked={drafts.model === value} onChange={() => edit(d => ({ ...d, model: value }))} />{forecastModelLabels[value]}</label>)}
+            </div>
+            <small className="muted" data-testid="forecast-model-note">{drafts.model === "SIMPLE" ? "The scenario's growth applies every month." : "Adds bear and bull markets on top of the scenario."}</small>
+          </fieldset>
           <fieldset className="forecast-scenarios" data-testid="forecast-scenarios">
             <legend>Scenario · growth p.a.</legend>
             {scenarios.map(s => <div key={s} className="forecast-scenario">
@@ -298,6 +441,8 @@ export function Forecast({ id }: { id: string }) {
             })}
           </fieldset>
         </div>
+        {model === "ADVANCED" && <CycleEditor shown={shownCycles} edited={cycleDrafts !== null} result={cycleResult} start={basis.asOf} windowMonths={horizonYears === null ? null : 12 * horizonYears}
+          onChange={next => edit(d => ({ ...d, cycles: next }))} canRevert={savedCycles === null} />}
         <div className="forecast-save">
           <button type="button" className="primary" data-testid="forecast-save" disabled={!dirty || invalid || saving} onClick={() => void save()}>{saving ? "Saving…" : "Save"}</button>
           <span className="forecast-save-state" role="status" data-testid="forecast-save-state" data-state={saveState.status === "idle" && dirty ? "unsaved" : saveState.status}>
@@ -311,7 +456,7 @@ export function Forecast({ id }: { id: string }) {
         </>
           : !projection.items.length ? <p role="status" data-testid="forecast-empty">Nothing to project yet. Enter a monthly saving for a ticker above.</p>
           : <>
-            <MemoChart projection={projection} view={view ?? projection} start={basis.asOf} onToggle={toggleTicker} />
+            <MemoChart projection={projection} view={view ?? projection} start={basis.asOf} onToggle={toggleTicker} cycles={model === "ADVANCED" ? activeCycles : null} />
             {view && view.items.length ? <>
               <Tiles projection={view} />
               <ForecastTable projection={view} columns={columns} />

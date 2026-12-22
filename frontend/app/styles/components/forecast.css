@@ -58,10 +58,47 @@ html[data-theme^="tech-"] .forecast-saving label i { border-radius: 2px; }
 .forecast-table .forecast-s7 { --series: var(--series-7); }
 .forecast-table th[class*="forecast-s"], .forecast-table td[class*="forecast-s"] { background: color-mix(in srgb, var(--series) var(--forecast-tint), var(--cell-base)); }
 
+/* Model switch and the Advanced model's event editor. Bear and bull use the status tokens --negative and --positive (checked per theme in scripts/check-theme-contrast.mjs). */
+.forecast-model-options { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-bottom: 6px; }
+.forecast-model small { display: block; font-size: 12px; }
+.forecast-cycles { display: grid; gap: 10px; }
+.forecast-cycle-count, .forecast-cycle-help { margin: 0; font-size: 13px; }
+.forecast-cycle-list { list-style: none; margin: 0; padding: 0 4px 0 0; display: grid; gap: 10px; max-height: 440px; overflow-y: auto; }
+.forecast-cycle { min-width: 0; padding: 10px 12px; display: grid; gap: 8px; background: var(--surface-sunken); border: 1px solid var(--border); border-left: 4px solid var(--border-strong); border-radius: var(--radius); }
+.forecast-cycle.is-bear { border-left-color: var(--negative); }
+.forecast-cycle.is-bull { border-left-color: var(--positive); }
+.forecast-cycle-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 13px; }
+.forecast-cycle.is-bear .forecast-cycle-head strong { color: var(--negative); }
+.forecast-cycle.is-bull .forecast-cycle-head strong { color: var(--positive); }
+.forecast-cycle-outside { padding: 1px 8px; border: 1px solid var(--border-strong); border-radius: 999px; color: var(--text-muted); font-size: 12px; }
+.forecast-cycle-remove { margin-left: auto; min-height: 36px; }
+.forecast-cycle-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 8px 12px; }
+.forecast-cycle-field { display: grid; gap: 4px; min-width: 0; margin: 0; font-size: 12px; color: var(--text-muted); }
+.forecast-cycle-field > div { display: flex; gap: 6px; }
+.forecast-cycle-field input, .forecast-cycle-field select { min-height: 40px; min-width: 0; width: 100%; }
+.forecast-cycle-field > div input { width: 84px; flex: none; text-align: right; }
+.forecast-cycle-field > div select { flex: 1 1 auto; }
+.forecast-cycle-field > input { text-align: right; }
+.forecast-cycle-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.forecast-cycle-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+/* The swatch repeats the plot's cue: a faint wash under an opaque top stripe, solid for bear, dashed for bull. */
+.forecast-cycle-legend i { display: inline-block; width: 22px; height: 12px; margin-right: 6px; vertical-align: -1px; border-radius: 0; }
+.forecast-cycle-legend .is-bear i { background: color-mix(in srgb, var(--negative) 25%, transparent); border-top: 4px solid var(--negative); }
+.forecast-cycle-legend .is-bull i { background: color-mix(in srgb, var(--positive) 25%, transparent); border-top: 4px dashed var(--positive); }
+.forecast-regime { font-weight: 600; }
+.forecast-regime.is-bear { color: var(--negative); }
+.forecast-regime.is-bull { color: var(--positive); }
+.forecast-cycle-area { pointer-events: none; }
+
 @media (max-width: 900px) { .forecast-settings { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 640px) {
   .forecast fieldset { padding: 12px; }
   .forecast-saving { grid-template-columns: minmax(0, 1fr) 104px; }
+  /* Recharts keeps the tooltip inside the plot area and, when it is wider, pins it to the plot's left edge: it must fit between that edge (the y-axis labels, up to ~110px from the page edge) and the right side of the viewport. */
+  .forecast-tooltip { max-width: calc(100vw - 150px); overflow-wrap: anywhere; }
+  .forecast-cycle { padding: 10px; }
+  .forecast-cycle-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .forecast-cycle-start { grid-column: 1 / -1; }
   .forecast-tiles { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .forecast-table th, .forecast-table td { padding: 8px; }
 }

@@ -20,7 +20,7 @@ die() {
 usage() {
   cat <<'USAGE'
 tests/qa/run.sh prepare <commit>
-tests/qa/run.sh backend [--race]
+tests/qa/run.sh backend [--race] [--up-only]
 tests/qa/run.sh frontend
 tests/qa/run.sh e2e-dev [Playwright args]
 tests/qa/run.sh e2e-prod [Playwright args]
@@ -170,9 +170,28 @@ JS
 
 backend() (
   cd "$worktree/backend" || exit 1
-  go vet ./... && go test ./... || exit $?
-  if [[ ${1:-} == --race ]]; then
-    CGO_ENABLED=1 go test -race ./...
+  local arg race=false
+  local -a test_args=()
+  local -a rollback_tests=(
+    TestMigrationDownAndUp
+    TestForecastHorizonMigrationPreservesLegacySettings
+    TestDedupePriceQuotesMigration
+    TestPortfolioPositionMigration
+    TestEulerpoolMigrationKeepsDataAndForeignKeys
+    TestQuoteDedupeMigrationEachFieldAndNullDistinctionsQA
+    TestQuoteDedupeMigrationFetchOrderPrecedesIDQA
+  )
+  for arg in "$@"; do
+    case $arg in
+      --race) race=true ;;
+      --up-only)
+        test_args=(-skip "^($(IFS='|'; printf '%s' "${rollback_tests[*]}"))$")
+        ;;
+    esac
+  done
+  go vet ./... && go test "${test_args[@]}" ./... || exit $?
+  if $race; then
+    CGO_ENABLED=1 go test -race "${test_args[@]}" ./...
   fi
 )
 
@@ -559,11 +578,15 @@ validate_playwright() {
 }
 
 validate_step() {
-  local step=$1
+  local step=$1 arg
   shift
   case $step in
     prepare) (($# == 1)) || die "Usage: tests/qa/run.sh prepare <commit>" ;;
-    backend) (($# == 0)) || [[ $# == 1 && $1 == --race ]] || die "Use backend [--race]." ;;
+    backend)
+      for arg in "$@"; do
+        [[ $arg == --race || $arg == --up-only ]] || die "Use backend [--race] [--up-only]."
+      done
+      ;;
     frontend) (($# == 0)) || die "frontend takes no arguments." ;;
     e2e-dev|e2e-prod) validate_playwright "$step" "$@" ;;
     all) (($# <= 1)) || die "Use all [commit]." ;;

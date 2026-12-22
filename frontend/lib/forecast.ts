@@ -29,7 +29,26 @@ export type ForecastItem = {
   invested: string; dividendsReceived: string;
 };
 export type ForecastBasis = { asOf: string; invested: string; dividendsReceived: string; dividendsIncomplete: boolean; items: ForecastItem[] };
-export type ForecastSettings = { scenario: Scenario; rates: Record<Scenario, string>; savings: { instrumentId: number; amount: string }[]; horizonYears: number };
+export const forecastModels = ["SIMPLE", "ADVANCED"] as const;
+export type ForecastModel = typeof forecastModels[number];
+export const forecastModelLabels: Record<ForecastModel, string> = { SIMPLE: "Simple", ADVANCED: "Advanced" };
+export const defaultForecastModel: ForecastModel = "SIMPLE";
+export type CycleKind = "BEAR" | "BULL";
+export const cycleKindLabels: Record<CycleKind, string> = { BEAR: "Bear market", BULL: "Bull market" };
+/** A market event in absolute calendar months. `start` is `YYYY-MM`; `percent` is a 2-decimal string: the total decline of a bear market, the growth p.a. of a bull market. */
+export type Cycle = { kind: CycleKind; start: string; durationMonths: number; percent: string };
+export const cycleDurationMin = 1;
+export const cycleDurationMax = 240;
+export const cycleYearMin = 2000;
+export const cycleYearMax = 2200;
+export const cycleMax = 40;
+export const bearPercentMax = 99.99;
+export const bullPercentMax = 100;
+
+/** The settings as the server returns them. `cycles` is null while the user never saved a list (the defaults then follow today's date). */
+export type ForecastSettings = { scenario: Scenario; rates: Record<Scenario, string>; savings: { instrumentId: number; amount: string }[]; horizonYears: number; model: ForecastModel; cycles: Cycle[] | null };
+/** The PUT body. `cycles`: absent keeps the stored list, null resets to the defaults, an array replaces it. */
+export type ForecastSettingsBody = Omit<ForecastSettings, "cycles"> & { cycles?: Cycle[] | null };
 
 export type Parsed = { value: string | null; error: string | null };
 
@@ -133,6 +152,8 @@ export type ProjectionInput = {
   horizonYears?: number;
   /** An explicit last day instead of the horizon (tests); the horizon is ignored when it is given. */
   end?: string;
+  /** Market events (Advanced model). Absent or empty, or none inside the forecast window: exactly the scenario rate every month. */
+  cycles?: readonly Cycle[];
 };
 
 const amount = (raw: string | null | undefined) => {
@@ -149,6 +170,7 @@ export function project(input: ProjectionInput): Projection {
   const r = new Decimal(input.rate).div(1200);
   const growth = r.add(1);
   const K = input.end ? monthCount(input.start, input.end) : 12 * (input.horizonYears ?? defaultHorizonYears);
+  const factors = stepFactors(input.start, K, growth, input.cycles);
   const included: (ProjectionItem & { price0: Decimal; units0: Decimal; saving: Decimal; yieldYear: Decimal; base: ProjectionBase })[] = [];
   const excluded: ProjectionItem[] = [];
   for (const item of input.items) {
@@ -172,7 +194,8 @@ export function project(input: ProjectionInput): Projection {
   for (let k = 0; k <= K; k++) {
     if (k === 0) included.forEach(item => item.base.monthlyDividends.push("0"));
     else {
-      const nextPrices = prices.map(price => price.mul(growth));
+      const factor = factors[k];
+      const nextPrices = prices.map(price => price.mul(factor));
       included.forEach((item, i) => {
         const part = held[i].mul(nextPrices[i]).mul(item.yieldYear).div(12);
         dividends = dividends.add(part);
@@ -199,6 +222,27 @@ export function project(input: ProjectionInput): Projection {
     rows, items: included.map(({ instrumentId, ticker, name }) => ({ instrumentId, ticker, name })), excluded, tiles: yearTiles(rows, input.start),
     bases: Object.fromEntries(included.map(item => [item.instrumentId, item.base])), start: input.start,
   };
+}
+
+/** The price factor of each growth step k = 1..K (index 0 unused). Step k belongs to the calendar month of row k-1: no event, the scenario's factor; in a bear market (decline d% over n months) (1 - d/100)^(1/n); in a bull market (g% p.a., effective) (1 + g/100)^(1/12). */
+function stepFactors(start: string, K: number, growth: Decimal, cycles: readonly Cycle[] | undefined): Decimal[] {
+  const factors: Decimal[] = new Array(K + 1).fill(growth);
+  if (!cycles?.length) return factors;
+  const regimes = cycleRegimes(start, K, cycles);
+  const cache = new Map<number, Decimal>();
+  for (let k = 1; k <= K; k++) {
+    const regime = regimes[k];
+    if (!regime) continue;
+    let factor = cache.get(regime.index);
+    if (!factor) {
+      const cycle = cycles[regime.index];
+      const percent = new Decimal(cycle.percent).div(100);
+      factor = cycle.kind === "BEAR" ? new Decimal(1).sub(percent).pow(new Decimal(1).div(cycle.durationMonths)) : percent.add(1).pow(new Decimal(1).div(12));
+      cache.set(regime.index, factor);
+    }
+    factors[k] = factor;
+  }
+  return factors;
 }
 
 /** The years that get a tile: the fixed list, then every 5th year after its last, within (startYear, endYear], and always endYear. */
@@ -261,8 +305,8 @@ export function forecastChartData(projection: Projection) {
   });
 }
 
-/** Builds the PUT body: empty and zero savings are omitted, savings of unknown instruments are dropped. */
-export function settingsBody(scenario: Scenario, rates: Record<Scenario, string>, savings: Record<number, string>, instrumentIds: number[], horizonYears: number = defaultHorizonYears): ForecastSettings {
+/** Builds the PUT body: empty and zero savings are omitted, savings of unknown instruments are dropped. `cycles` undefined leaves the key out (keep the stored list), null resets to the defaults, an array replaces the list (sorted by start). */
+export function settingsBody(scenario: Scenario, rates: Record<Scenario, string>, savings: Record<number, string>, instrumentIds: number[], horizonYears: number = defaultHorizonYears, model: ForecastModel = defaultForecastModel, cycles?: readonly Cycle[] | null): ForecastSettingsBody {
   const out: ForecastSettings["savings"] = [];
   for (const id of instrumentIds) {
     const parsed = parseSaving(savings[id] ?? "");
@@ -270,7 +314,9 @@ export function settingsBody(scenario: Scenario, rates: Record<Scenario, string>
   }
   const normalized = { ...rates };
   for (const s of scenarios) normalized[s] = parseRate(rates[s]).value ?? rates[s];
-  return { scenario, rates: normalized, savings: out, horizonYears };
+  const body: ForecastSettingsBody = { scenario, rates: normalized, savings: out, horizonYears, model };
+  if (cycles !== undefined) body.cycles = cycles === null ? null : sortCycles(cycles);
+  return body;
 }
 
 /** Display only: units below 1000 show exactly 1 decimal (`2,0`), from 1000 on none (`1.000`), de-DE grouping. Rounds half-up from the exact value; the projection itself is never rounded. */
@@ -280,4 +326,173 @@ export function formatForecastUnits(value: string): string {
   const fixed = oneDecimal.lt(1000) ? oneDecimal.toFixed(1) : exact.toDecimalPlaces(0, Decimal.ROUND_HALF_UP).toFixed(0);
   const [whole, fraction] = fixed.split(".");
   return whole.replace(/\B(?=(\d{3})+(?!\d))/g, ".") + (fraction ? `,${fraction}` : "");
+}
+
+// ---- Market cycles (Advanced model) ----
+
+const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+export const cycleMonthNames: readonly string[] = monthNames;
+
+/** Months since year 0 of a `YYYY-MM` (or `YYYY-MM-DD`) string: the integer a calendar month is compared by. */
+export const monthIndex = (date: string) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - 1;
+const monthString = (index: number) => `${Math.floor(index / 12)}-${pad((index % 12) + 1)}`;
+/** `Dec 2026` for a `YYYY-MM` string. */
+export const cycleMonthLabel = (month: string) => `${monthNames[Number(month.slice(5, 7)) - 1]} ${month.slice(0, 4)}`;
+/** The last month an event covers (the start month for a duration of 1). */
+export const cycleLastMonth = (cycle: Pick<Cycle, "start" | "durationMonths">) => monthString(monthIndex(cycle.start) + cycle.durationMonths - 1);
+/** The month after the event ends, i.e. where a following event may start. */
+export const cycleNextMonth = (cycle: Pick<Cycle, "start" | "durationMonths">) => monthString(monthIndex(cycle.start) + cycle.durationMonths);
+export const cycleSpanLabel = (cycle: Pick<Cycle, "start" | "durationMonths">) => `${cycleMonthLabel(cycle.start)} – ${cycleMonthLabel(cycleLastMonth(cycle))}`;
+
+export const sortCycles = (cycles: readonly Cycle[]): Cycle[] => cycles.map(cycle => ({ ...cycle })).sort((a, b) => monthIndex(a.start) - monthIndex(b.start));
+export const sameCycles = (a: readonly Cycle[], b: readonly Cycle[]) => JSON.stringify(sortCycles(a)) === JSON.stringify(sortCycles(b));
+
+/** The default schedule, following `start` (the forecast's first day): bear market in forecast years 1, 6, 11, 18, 22, 27, 32 and 37, each followed at once by its bull market. */
+const defaultSchedule = [
+  [1, 12, "30.00", 36, "21.72"], [6, 6, "22.00", 24, "21.78"], [11, 18, "45.00", 48, "25.81"], [18, 9, "25.00", 30, "21.02"],
+  [22, 12, "35.00", 36, "24.77"], [27, 9, "27.00", 30, "22.34"], [32, 6, "22.00", 24, "21.78"], [37, 12, "32.00", 36, "22.91"],
+] as const;
+export function defaultCycles(start: string): Cycle[] {
+  const base = monthIndex(start);
+  const out: Cycle[] = [];
+  for (const [year, bearMonths, decline, bullMonths, growth] of defaultSchedule) {
+    const bearStart = base + 12 * (year - 1);
+    out.push({ kind: "BEAR", start: monthString(bearStart), durationMonths: bearMonths, percent: decline });
+    out.push({ kind: "BULL", start: monthString(bearStart + bearMonths), durationMonths: bullMonths, percent: growth });
+  }
+  return out;
+}
+
+/** The event a growth step falls in. Step k (row k-1 to row k) belongs to the calendar month of row k-1, so step 1 is the start month. */
+export type CycleRegime = { index: number; kind: CycleKind; month: number; of: number };
+/** Per row k = 0..K: the event the step into that row falls in, or null (row 0 never has one). `index` points into `cycles`; on overlap the first event wins. */
+export function cycleRegimes(start: string, K: number, cycles: readonly Cycle[]): (CycleRegime | null)[] {
+  const out: (CycleRegime | null)[] = new Array(K + 1).fill(null);
+  const base = monthIndex(start);
+  cycles.forEach((cycle, index) => {
+    const offset = monthIndex(cycle.start) - base;
+    for (let k = Math.max(1, offset + 1); k <= Math.min(K, offset + cycle.durationMonths); k++) {
+      if (!out[k]) out[k] = { index, kind: cycle.kind, month: k - offset, of: cycle.durationMonths };
+    }
+  });
+  return out;
+}
+
+/** The part of an event inside the forecast as a row range, for the chart shading. */
+export type CycleSpan = { index: number; kind: CycleKind; fromK: number; toK: number };
+export function cycleSpans(start: string, K: number, cycles: readonly Cycle[]): CycleSpan[] {
+  const base = monthIndex(start);
+  const spans: CycleSpan[] = [];
+  cycles.forEach((cycle, index) => {
+    const offset = monthIndex(cycle.start) - base;
+    const first = Math.max(1, offset + 1), last = Math.min(K, offset + cycle.durationMonths);
+    if (first <= last) spans.push({ index, kind: cycle.kind, fromK: first - 1, toK: last });
+  });
+  return spans;
+}
+/** Whether an event changes any growth step of a forecast of K months. */
+export const cycleInWindow = (start: string, K: number, cycle: Cycle) => cycleSpans(start, K, [cycle]).length > 0;
+
+// Parsing. Percent for a bear market is the total decline (`30`, `-30` and `−30` all mean a 30% decline); for a bull market, growth p.a.
+export function parseCyclePercent(kind: CycleKind, raw: string): Parsed {
+  const text = normalize(raw).replace(/^[−–]/, "-");
+  const bear = kind === "BEAR";
+  const error = bear ? "Enter the total decline, 0,01 to 99,99 (up to 2 decimals)." : "Enter the growth p.a., 0,01 to 100 (up to 2 decimals).";
+  if (!(bear ? /^-?\d+(?:\.\d{1,2})?$/ : /^\d+(?:\.\d{1,2})?$/).test(text)) return { value: null, error };
+  const d = new Decimal(text).abs();
+  if (d.lt("0.01") || d.gt(bear ? bearPercentMax : bullPercentMax)) return { value: null, error };
+  return { value: d.toFixed(2), error: null };
+}
+
+export function parseCycleDuration(raw: string): { value: number | null; error: string | null } {
+  const text = raw.trim();
+  const error = `Enter whole months from ${cycleDurationMin} to ${cycleDurationMax}.`;
+  if (!/^\d{1,3}$/.test(text)) return { value: null, error };
+  const months = Number(text);
+  return months < cycleDurationMin || months > cycleDurationMax ? { value: null, error } : { value: months, error: null };
+}
+
+export function parseCycleStart(yearRaw: string, monthRaw: string): Parsed {
+  const year = yearRaw.trim(), month = monthRaw.trim();
+  if (!/^\d{4}$/.test(year) || Number(year) < cycleYearMin || Number(year) > cycleYearMax) return { value: null, error: `Enter a year from ${cycleYearMin} to ${cycleYearMax}.` };
+  if (!/^(?:0?[1-9]|1[0-2])$/.test(month)) return { value: null, error: "Choose a month." };
+  return { value: `${year}-${pad(Number(month))}`, error: null };
+}
+
+/** The form state of one event: every field is the text the user sees, so half-typed values survive. `key` is a stable React key. */
+export type CycleDraft = { key: number; kind: CycleKind; month: string; year: string; duration: string; percent: string };
+/** The text of a valid percent as shown in the field: a bear market with a minus sign, decimal comma, two decimals. */
+export const showCyclePercent = (kind: CycleKind, percent: string) => `${kind === "BEAR" ? "−" : ""}${percent.replace(".", ",")}`;
+export const draftFromCycle = (cycle: Cycle, key: number): CycleDraft => ({
+  key, kind: cycle.kind, month: String(Number(cycle.start.slice(5, 7))), year: cycle.start.slice(0, 4), duration: String(cycle.durationMonths), percent: showCyclePercent(cycle.kind, cycle.percent),
+});
+
+/** A new event: the month after the last event ends (or `start`'s month with none); a bear market is 12 months 30%, a bull market 36 months 20%. */
+export function newCycleDraft(kind: CycleKind, key: number, existing: readonly (Cycle | null)[], start: string): CycleDraft {
+  const ends = existing.filter((cycle): cycle is Cycle => cycle !== null).map(cycle => monthIndex(cycleNextMonth(cycle)));
+  const from = ends.length ? monthString(Math.max(...ends)) : start.slice(0, 7);
+  return draftFromCycle(kind === "BEAR" ? { kind, start: from, durationMonths: 12, percent: "30.00" } : { kind, start: from, durationMonths: 36, percent: "20.00" }, key);
+}
+
+export type CycleDraftErrors = { start: string | null; duration: string | null; percent: string | null; overlap: string | null };
+export type CycleDraftsResult = {
+  /** Per draft, the event when all of its fields are valid. */
+  cycles: (Cycle | null)[];
+  errors: CycleDraftErrors[];
+  /** A list-level problem (too many events). */
+  countError: string | null;
+  valid: boolean;
+};
+/** `Bear market 2`: the event's number among events of its kind, in list order. */
+export function cycleNames(kinds: readonly CycleKind[]): string[] {
+  const seen: Record<CycleKind, number> = { BEAR: 0, BULL: 0 };
+  return kinds.map(kind => `${cycleKindLabels[kind]} ${++seen[kind]}`);
+}
+export function parseCycleDrafts(drafts: readonly CycleDraft[]): CycleDraftsResult {
+  const names = cycleNames(drafts.map(draft => draft.kind));
+  const parsed = drafts.map(draft => ({ start: parseCycleStart(draft.year, draft.month), duration: parseCycleDuration(draft.duration), percent: parseCyclePercent(draft.kind, draft.percent) }));
+  const cycles = drafts.map((draft, i): Cycle | null => {
+    const { start, duration, percent } = parsed[i];
+    return start.value && duration.value !== null && percent.value ? { kind: draft.kind, start: start.value, durationMonths: duration.value, percent: percent.value } : null;
+  });
+  const errors: CycleDraftErrors[] = drafts.map((_, i) => ({ start: parsed[i].start.error, duration: parsed[i].duration.error, percent: parsed[i].percent.error, overlap: null }));
+  // Overlap needs only a valid start and duration; touching events ([start, start + duration) intervals) are fine.
+  const spans = drafts.map((_, i) => parsed[i].start.value && parsed[i].duration.value !== null ? { from: monthIndex(parsed[i].start.value!), to: monthIndex(parsed[i].start.value!) + parsed[i].duration.value! } : null);
+  for (let i = 0; i < drafts.length; i++) {
+    const clashes: string[] = [];
+    for (let j = 0; j < drafts.length; j++) {
+      const a = spans[i], b = spans[j];
+      if (i === j || !a || !b || a.from >= b.to || b.from >= a.to) continue;
+      clashes.push(`${names[j]} (${cycleSpanLabel({ start: monthString(b.from), durationMonths: b.to - b.from })})`);
+    }
+    if (clashes.length) errors[i].overlap = `Overlaps ${clashes.join(" and ")}.`;
+  }
+  const countError = drafts.length > cycleMax ? `At most ${cycleMax} events.` : null;
+  const valid = !countError && errors.every(e => !e.start && !e.duration && !e.percent && !e.overlap);
+  return { cycles, errors, countError, valid };
+}
+
+/**
+ * What to put in the PUT body for the event list: undefined (leave the key out) while nothing differs from the server,
+ * null to reset to the default schedule, otherwise the list. `draft` null means "untouched defaults". A list that equals
+ * the default schedule while the server holds none is also untouched: it keeps following today's date.
+ */
+export function cyclesPatch(draft: readonly Cycle[] | null, saved: readonly Cycle[] | null, start: string): Cycle[] | null | undefined {
+  if (draft === null) return saved === null ? undefined : null;
+  if (saved === null ? sameCycles(draft, defaultCycles(start)) : sameCycles(draft, saved)) return undefined;
+  return sortCycles(draft);
+}
+
+/** The saved model of a settings response; anything but ADVANCED (also an older server's missing field) is SIMPLE. */
+export const settingsModel = (settings: { model?: unknown }): ForecastModel => settings.model === "ADVANCED" ? "ADVANCED" : "SIMPLE";
+/** The saved events of a settings response, or null (never saved, or an older server). */
+export function settingsCycles(settings: { cycles?: unknown }): Cycle[] | null {
+  const raw = settings.cycles;
+  if (!Array.isArray(raw)) return null;
+  const out: Cycle[] = [];
+  for (const item of raw as Partial<Cycle>[]) {
+    if ((item?.kind !== "BEAR" && item?.kind !== "BULL") || typeof item.start !== "string" || !/^\d{4}-\d{2}$/.test(item.start) || typeof item.durationMonths !== "number" || typeof item.percent !== "string") return null;
+    out.push({ kind: item.kind, start: item.start, durationMonths: item.durationMonths, percent: item.percent });
+  }
+  return sortCycles(out);
 }

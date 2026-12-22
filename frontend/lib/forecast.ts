@@ -421,9 +421,10 @@ export function parseCycleStart(yearRaw: string, monthRaw: string): Parsed {
 
 /** The form state of one event: every field is the text the user sees, so half-typed values survive. `key` is a stable React key. */
 export type CycleDraft = { key: number; kind: CycleKind; month: string; year: string; duration: string; percent: string };
-const showPercent = (kind: CycleKind, percent: string) => `${kind === "BEAR" ? "−" : ""}${percent.replace(".", ",")}`;
+/** The text of a valid percent as shown in the field: a bear market with a minus sign, decimal comma, two decimals. */
+export const showCyclePercent = (kind: CycleKind, percent: string) => `${kind === "BEAR" ? "−" : ""}${percent.replace(".", ",")}`;
 export const draftFromCycle = (cycle: Cycle, key: number): CycleDraft => ({
-  key, kind: cycle.kind, month: String(Number(cycle.start.slice(5, 7))), year: cycle.start.slice(0, 4), duration: String(cycle.durationMonths), percent: showPercent(cycle.kind, cycle.percent),
+  key, kind: cycle.kind, month: String(Number(cycle.start.slice(5, 7))), year: cycle.start.slice(0, 4), duration: String(cycle.durationMonths), percent: showCyclePercent(cycle.kind, cycle.percent),
 });
 
 /** A new event: the month after the last event ends (or `start`'s month with none); a bear market is 12 months 30%, a bull market 36 months 20%. */

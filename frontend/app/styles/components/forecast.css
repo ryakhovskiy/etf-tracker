@@ -81,9 +81,10 @@ html[data-theme^="tech-"] .forecast-saving label i { border-radius: 2px; }
 .forecast-cycle-field > input { text-align: right; }
 .forecast-cycle-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .forecast-cycle-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
-.forecast-cycle-legend i { display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -1px; border: 1px solid currentColor; border-radius: 2px; }
-.forecast-cycle-legend .is-bear i { background: color-mix(in srgb, var(--negative) 45%, transparent); border-color: var(--negative); }
-.forecast-cycle-legend .is-bull i { background: color-mix(in srgb, var(--positive) 45%, transparent); border-color: var(--positive); }
+/* The swatch repeats the plot's cue: a faint wash under an opaque top stripe, solid for bear, dashed for bull. */
+.forecast-cycle-legend i { display: inline-block; width: 22px; height: 12px; margin-right: 6px; vertical-align: -1px; border-radius: 0; }
+.forecast-cycle-legend .is-bear i { background: color-mix(in srgb, var(--negative) 25%, transparent); border-top: 4px solid var(--negative); }
+.forecast-cycle-legend .is-bull i { background: color-mix(in srgb, var(--positive) 25%, transparent); border-top: 4px dashed var(--positive); }
 .forecast-regime { font-weight: 600; }
 .forecast-regime.is-bear { color: var(--negative); }
 .forecast-regime.is-bull { color: var(--positive); }

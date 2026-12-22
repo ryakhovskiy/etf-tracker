@@ -1,14 +1,14 @@
 "use client";
 import Link from "next/link";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, type FocusEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Area, AreaChart, CartesianGrid, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api, APIError } from "../lib/api";
 import { chartTickLabel, type ChartRange } from "../lib/chart-range";
 import { instrumentColor, instrumentSlot } from "../lib/colors";
 import {
   cycleDurationMax, cycleInWindow, cycleKindLabels, cycleLastMonth, cycleMax, cycleMonthLabel, cycleMonthNames, cycleNames, cycleRegimes, cycleSpans, cyclesPatch, defaultCycles, defaultRates, draftFromCycle,
-  forecastChartData, forecastModelLabels, forecastModels, formatForecastUnits, horizonEnd, horizonMax, horizonMin, newCycleDraft, parseCycleDrafts, parseHorizon, parseRate, parseSaving, project,
-  scenarioLabels, scenarios, settingsBody, settingsCycles, settingsHorizon, settingsModel, sortCycles, visibleProjection,
+  forecastChartData, forecastModelLabels, forecastModels, formatForecastUnits, horizonEnd, horizonMax, horizonMin, newCycleDraft, parseCycleDrafts, parseCyclePercent, parseHorizon, parseRate, parseSaving, project,
+  scenarioLabels, scenarios, settingsBody, settingsCycles, settingsHorizon, settingsModel, showCyclePercent, sortCycles, visibleProjection,
   type Cycle, type CycleDraft, type CycleKind, type CycleRegime, type CycleSpan, type ForecastBasis, type ForecastModel, type ForecastSettings, type Projection, type Scenario,
 } from "../lib/forecast";
 import { axisEuro, dateLabel } from "../lib/performance";
@@ -47,6 +47,17 @@ function ForecastTooltip({ view, k, regime }: { view: Projection; k: number; reg
   </div>;
 }
 
+type BandProps = { x?: number; y?: number; width?: number; height?: number; fill?: string; fillOpacity?: number; clipPath?: string };
+/** An event band: a faint wash plus an opaque stripe along the top edge with end caps, so the interval reads at 3:1 against the surface whatever the wash. Bear is solid, bull dashed. */
+const band = (kind: CycleKind) => function CycleBand({ x = 0, y = 0, width = 0, height = 0, fill, fillOpacity, clipPath }: BandProps) {
+  const color = kind === "BEAR" ? "var(--negative)" : "var(--positive)";
+  return <g clipPath={clipPath}>
+    <rect className="recharts-reference-area-rect" x={x} y={y} width={width} height={height} fill={fill} fillOpacity={fillOpacity} stroke="none" />
+    <path className="forecast-cycle-stripe" data-kind={kind} d={`M${x} ${y + 2}H${x + width}M${x + 1} ${y}V${y + 12}M${x + width - 1} ${y}V${y + 12}`} fill="none" stroke={color} strokeWidth={4} strokeDasharray={kind === "BULL" ? "10 6" : undefined} />
+  </g>;
+};
+const bearBand = band("BEAR"), bullBand = band("BULL");
+
 function ForecastPlot({ view, data, domain, dragging, regimes, spans }: { view: Projection; data: ReturnType<typeof forecastChartData>; domain: ChartRange; dragging: boolean; regimes: (CycleRegime | null)[]; spans: CycleSpan[] }) {
   return <AreaChart data={data} margin={{ top: 30, right: 30, bottom: 10, left: 0 }}>
     <CartesianGrid strokeDasharray="3 3" vertical={false} />
@@ -57,7 +68,7 @@ function ForecastPlot({ view, data, domain, dragging, regimes, spans }: { view: 
     {view.items.map(item => <Area key={item.instrumentId} dataKey={`i${item.instrumentId}`} name={item.name} stackId="forecast" type="linear"
       stroke={instrumentColor(item.instrumentId)} fill={instrumentColor(item.instrumentId)} fillOpacity={0.65} isAnimationActive={false} />)}
     {spans.map(span => <ReferenceArea key={`${span.index}${span.kind}`} x1={dayTime(view.rows[span.fromK].date)} x2={dayTime(view.rows[span.toK].date)} ifOverflow="hidden" stroke="none"
-      className={`forecast-cycle-area is-${span.kind.toLowerCase()}`} fill={span.kind === "BEAR" ? "var(--negative)" : "var(--positive)"} fillOpacity={0.16} />)}
+      className={`forecast-cycle-area is-${span.kind.toLowerCase()}`} fill={span.kind === "BEAR" ? "var(--negative)" : "var(--positive)"} fillOpacity={0.16} shape={span.kind === "BEAR" ? bearBand : bullBand} />)}
   </AreaChart>;
 }
 
@@ -172,11 +183,22 @@ function CycleEditor({ shown, edited, result, start, windowMonths, onChange }: {
   const bears = shown.filter(draft => draft.kind === "BEAR").length;
   const change = (key: number, patch: Partial<CycleDraft>) => onChange(shown.map(draft => draft.key === key ? { ...draft, ...patch } : draft));
   const add = (kind: CycleKind) => onChange([...shown, newCycleDraft(kind, nextKey(), result.cycles, start)]);
-  // Rows keep their place while a field is being edited and settle into date order once focus leaves the row.
-  const settle = () => {
-    if (result.errors.some(error => error.start)) return;
-    const order = shown.map((draft, i) => ({ draft, at: monthKey(result.cycles[i], draft) })).sort((a, b) => a.at - b.at).map(item => item.draft);
-    if (order.some((draft, i) => draft !== shown[i])) onChange(order);
+  // One blur handler for the row (blur bubbles), one onChange: a valid percent is rewritten as shown (−31,50), and once focus leaves the row the rows settle into date order.
+  // Rows keep their place while a field is being edited.
+  const blur = (event: FocusEvent<HTMLLIElement>, key: number) => {
+    let next = shown;
+    if ((event.target as HTMLElement).dataset.field === "percent") {
+      next = next.map(draft => {
+        const parsed = draft.key === key ? parseCyclePercent(draft.kind, draft.percent) : null;
+        const text = parsed?.value ? showCyclePercent(draft.kind, parsed.value) : draft.percent;
+        return text === draft.percent ? draft : { ...draft, percent: text };
+      });
+    }
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null) && !result.errors.some(error => error.start)) {
+      const order = next.map((draft, i) => ({ draft, at: monthKey(result.cycles[i], draft) })).sort((a, b) => a.at - b.at).map(item => item.draft);
+      next = order;
+    }
+    if (next.some((draft, i) => draft !== shown[i])) onChange(next);
   };
   const full = shown.length >= cycleMax;
   return <fieldset className="forecast-cycles" data-testid="forecast-cycles">
@@ -190,7 +212,7 @@ function CycleEditor({ shown, edited, result, start, windowMonths, onChange }: {
         const outside = !!cycle && windowMonths !== null && !cycleInWindow(start, windowMonths, cycle);
         const id = `forecast-cycle-${draft.key}`;
         const fieldError = (field: "start" | "duration" | "percent") => errors[field] && <small className="field-error" id={`${id}-${field}-error`} role="alert" data-testid={`forecast-cycle-${i}-${field}-error`}>{errors[field]}</small>;
-        return <li key={draft.key} className={`forecast-cycle is-${kind}`} data-testid={`forecast-cycle-${i}`} data-kind={draft.kind} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) settle(); }}>
+        return <li key={draft.key} className={`forecast-cycle is-${kind}`} data-testid={`forecast-cycle-${i}`} data-kind={draft.kind} onBlur={event => blur(event, draft.key)}>
           <div className="forecast-cycle-head">
             <strong data-testid={`forecast-cycle-${i}-name`}>{name}</strong>
             <span className="muted" data-testid={`forecast-cycle-${i}-end`}>{cycle ? `ends ${cycleMonthLabel(cycleLastMonth(cycle))}` : ""}</span>
@@ -210,7 +232,7 @@ function CycleEditor({ shown, edited, result, start, windowMonths, onChange }: {
               <input inputMode="numeric" autoComplete="off" data-testid={`forecast-cycle-${i}-duration`} aria-label={`${name} duration in months, 1 to ${cycleDurationMax}`} aria-invalid={!!errors.duration} aria-describedby={errors.duration ? `${id}-duration-error` : undefined} value={draft.duration} onChange={event => change(draft.key, { duration: event.target.value })} />
             </label>
             <label className="forecast-cycle-field"><span aria-hidden="true">{draft.kind === "BEAR" ? "Total decline %" : "Growth p.a. %"}</span>
-              <input inputMode="decimal" autoComplete="off" data-testid={`forecast-cycle-${i}-percent`} aria-label={`${name} ${draft.kind === "BEAR" ? "total decline in percent" : "growth in percent per year"}`} aria-invalid={!!errors.percent} aria-describedby={errors.percent ? `${id}-percent-error` : undefined} value={draft.percent} onChange={event => change(draft.key, { percent: event.target.value })} />
+              <input inputMode="decimal" autoComplete="off" data-testid={`forecast-cycle-${i}-percent`} aria-label={`${name} ${draft.kind === "BEAR" ? "total decline in percent" : "growth in percent per year"}`} aria-invalid={!!errors.percent} aria-describedby={errors.percent ? `${id}-percent-error` : undefined} value={draft.percent} data-field="percent" onChange={event => change(draft.key, { percent: event.target.value })} />
             </label>
           </div>
           {fieldError("start")}{fieldError("duration")}{fieldError("percent")}
@@ -313,7 +335,8 @@ export function Forecast({ id }: { id: string }) {
   const dirty = !!drafts && !!savedBody && (!body || JSON.stringify(body) !== JSON.stringify(savedBody));
 
   const rate = drafts ? parseRate(drafts.rates[drafts.scenario]).value : null;
-  const savingsKey = useMemo(() => JSON.stringify(body?.savings ?? []), [body]);
+  // The live savings do not depend on whether the length or the event list is valid: an invalid event must never drop another ticker's saving from the chart.
+  const savingsKey = useMemo(() => JSON.stringify(drafts ? settingsBody(drafts.scenario, drafts.rates, effectiveSavings, instrumentIds).savings : []), [drafts?.scenario, drafts?.rates, effectiveSavings, instrumentIds]);
   const liveProjection = useMemo(() => {
     if (!basis || rate === null || horizonYears === null) return null;
     const savings = Object.fromEntries((JSON.parse(savingsKey) as { instrumentId: number; amount: string }[]).map(s => [s.instrumentId, s.amount]));

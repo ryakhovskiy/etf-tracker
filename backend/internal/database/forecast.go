@@ -732,9 +732,6 @@ func writeForecastModel(ctx context.Context, c *sql.Conn, id int64, p forecastPa
 	}
 	// Event rows exist only while a list is saved, so a first save has nothing to clear.
 	if hadList {
-		if clearCyclesSQL == "" {
-			return errors.New("forecast: clearCyclesSQL is not set")
-		}
 		if _, err := c.ExecContext(ctx, clearCyclesSQL, id); err != nil {
 			return err
 		}

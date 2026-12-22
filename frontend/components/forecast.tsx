@@ -8,7 +8,7 @@ import { instrumentColor, instrumentSlot } from "../lib/colors";
 import {
   cycleDurationMax, cycleInWindow, cycleKindLabels, cycleLastMonth, cycleMax, cycleMonthLabel, cycleMonthNames, cycleNames, cycleRegimes, cycleSpans, cyclesPatch, defaultCycles, defaultRates, draftFromCycle,
   forecastChartData, forecastModelLabels, forecastModels, formatForecastUnits, horizonEnd, horizonMax, horizonMin, newCycleDraft, parseCycleDrafts, parseCyclePercent, parseHorizon, parseRate, parseSaving, project,
-  scenarioLabels, scenarios, settingsBody, settingsCycles, settingsHorizon, settingsModel, showCyclePercent, sortCycles, visibleProjection,
+  scenarioLabels, scenarios, settingsBody, settingsCycles, settingsHorizon, sameCycles, settingsModel, showCyclePercent, sortCycles, visibleProjection,
   type Cycle, type CycleDraft, type CycleKind, type CycleRegime, type CycleSpan, type ForecastBasis, type ForecastModel, type ForecastSettings, type Projection, type Scenario,
 } from "../lib/forecast";
 import { axisEuro, dateLabel } from "../lib/performance";
@@ -355,12 +355,19 @@ export function Forecast({ id }: { id: string }) {
     // One PUT at a time: an older response must never overwrite newer settings, and edits stay possible meanwhile.
     if (!body || invalid || saveInFlight.current) return;
     saveInFlight.current = true;
+    const sentCycles = cycleDrafts;
     setSaving(true);
     setSaveState({ status: "saving", message: "" });
     try {
       const next = await api<ForecastSettings>(`/api/portfolios/${id}/forecast-settings`, { method: "PUT", body: JSON.stringify(body) });
       // Drafts stay as typed: edits made while the request was in flight must survive. Dirtiness compares normalised values.
       setSaved(next);
+      // The PUT left the stored events alone, so a returned list that differs from what the drafts show was saved elsewhere (another tab). Take it over, unless the events were edited meanwhile.
+      if (body.cycles === undefined && (sentCycles === null || cycleResult.valid)) {
+        const returned = settingsCycles(next);
+        const stale = sentCycles === null ? returned !== null : returned === null || !sameCycles(cycleResult.cycles as Cycle[], returned);
+        if (stale) setDrafts(current => current && current.cycles === sentCycles ? { ...current, cycles: returned?.map(cycle => draftFromCycle(cycle, nextKey())) ?? null } : current);
+      }
       setSaveState({ status: "saved", message: "Saved." });
     } catch (e) {
       const fields = e instanceof APIError ? Object.values(e.details?.fields ?? {}) : [];

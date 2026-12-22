@@ -93,6 +93,8 @@ html[data-theme^="tech-"] .forecast-saving label i { border-radius: 2px; }
 @media (max-width: 640px) {
   .forecast fieldset { padding: 12px; }
   .forecast-saving { grid-template-columns: minmax(0, 1fr) 104px; }
+  /* Recharts keeps the tooltip inside the plot area and, when it is wider, pins it to the plot's left edge: it must fit between that edge (the y-axis labels, up to ~110px from the page edge) and the right side of the viewport. */
+  .forecast-tooltip { max-width: calc(100vw - 150px); overflow-wrap: anywhere; }
   .forecast-cycle { padding: 10px; }
   .forecast-cycle-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .forecast-cycle-start { grid-column: 1 / -1; }

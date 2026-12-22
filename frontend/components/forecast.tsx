@@ -39,7 +39,7 @@ function ForecastTooltip({ view, k, regime }: { view: Projection; k: number; reg
   const row = view.rows[k];
   if (!row) return null;
   const shown = view.items;
-  return <div className="chart-tooltip" data-testid="forecast-tooltip">
+  return <div className="chart-tooltip forecast-tooltip" data-testid="forecast-tooltip">
     <strong>{dateLabel(row.date)}</strong>
     {regime && <p className={`forecast-regime is-${regime.kind.toLowerCase()}`} data-testid="forecast-tooltip-regime">{cycleKindLabels[regime.kind]}, month {regime.month} of {regime.of}</p>}
     {shown.map(item => <p key={item.instrumentId}><i style={{ background: instrumentColor(item.instrumentId) }} />{item.name}: {euro(row.values[item.instrumentId])}</p>)}

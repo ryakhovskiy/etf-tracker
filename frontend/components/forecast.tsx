@@ -173,11 +173,17 @@ const ForecastTable = memo(function ForecastTable({ projection, columns }: { pro
   </section>;
 });
 
+/** An edit that leaves exactly the default schedule, while the server holds none, is untouched again: the defaults keep following the date. */
+function revertsToDefaults(drafts: readonly CycleDraft[], start: string): boolean {
+  const result = parseCycleDrafts(drafts);
+  return result.valid && sameCycles(result.cycles as Cycle[], defaultCycles(start));
+}
+
 const countLabel = (count: number, kind: CycleKind) => `${count} ${kind === "BEAR" ? "bear" : "bull"} market${count === 1 ? "" : "s"}`;
 
 /** The event list of the Advanced model. `drafts` null is the untouched default schedule; any edit turns it into an explicit list. */
-function CycleEditor({ shown, edited, result, start, windowMonths, onChange }: {
-  shown: CycleDraft[]; edited: boolean; result: ReturnType<typeof parseCycleDrafts>; start: string; windowMonths: number | null; onChange: (next: CycleDraft[] | null) => void;
+function CycleEditor({ shown, edited, canRevert, result, start, windowMonths, onChange }: {
+  shown: CycleDraft[]; edited: boolean; canRevert: boolean; result: ReturnType<typeof parseCycleDrafts>; start: string; windowMonths: number | null; onChange: (next: CycleDraft[] | null) => void;
 }) {
   const names = cycleNames(shown.map(draft => draft.kind));
   const bears = shown.filter(draft => draft.kind === "BEAR").length;
@@ -198,7 +204,10 @@ function CycleEditor({ shown, edited, result, start, windowMonths, onChange }: {
       const order = next.map((draft, i) => ({ draft, at: monthKey(result.cycles[i], draft) })).sort((a, b) => a.at - b.at).map(item => item.draft);
       next = order;
     }
-    if (next.some((draft, i) => draft !== shown[i])) onChange(next);
+    // Only once focus has left the row (never mid-typing, where 30 on the way to 30,5 would match): an edit that ends on exactly the default schedule is untouched again.
+    const left = !event.currentTarget.contains(event.relatedTarget as Node | null);
+    if (left && edited && canRevert && revertsToDefaults(next, start)) onChange(null);
+    else if (next.some((draft, i) => draft !== shown[i])) onChange(next);
   };
   const full = shown.length >= cycleMax;
   return <fieldset className="forecast-cycles" data-testid="forecast-cycles">
@@ -433,7 +442,7 @@ export function Forecast({ id }: { id: string }) {
           </fieldset>
         </div>
         {model === "ADVANCED" && <CycleEditor shown={shownCycles} edited={cycleDrafts !== null} result={cycleResult} start={basis.asOf} windowMonths={horizonYears === null ? null : 12 * horizonYears}
-          onChange={next => edit(d => ({ ...d, cycles: next }))} />}
+          onChange={next => edit(d => ({ ...d, cycles: next }))} canRevert={savedCycles === null} />}
         <div className="forecast-save">
           <button type="button" className="primary" data-testid="forecast-save" disabled={!dirty || invalid || saving} onClick={() => void save()}>{saving ? "Saving…" : "Save"}</button>
           <span className="forecast-save-state" role="status" data-testid="forecast-save-state" data-state={saveState.status === "idle" && dirty ? "unsaved" : saveState.status}>

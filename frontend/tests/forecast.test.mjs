@@ -701,6 +701,54 @@ test('leaving an event row normalizes its percent and moves it into chronologica
   ]);
 });
 
+test('a save that leaves cycles alone adopts an event list changed elsewhere', async t => {
+  const elsewhere = [{ kind: 'BULL', start: '2030-01', durationMonths: 18, percent: '21.70' }];
+  const writes = [];
+  fetchForecast(t, {
+    settings: { ...defaults, horizonYears: 5, model: 'ADVANCED', cycles: null },
+    put: body => { writes.push(body); return json({ ...body, cycles: elsewhere }); },
+  });
+  mountForecast();
+  await ready();
+  edit(horizonLabel, '6');
+  const save = screen.getByRole('button', { name: 'Save', exact: true });
+  fireEvent.click(save);
+  await screen.findByText('Saved.');
+  assert.equal(Object.hasOwn(writes[0], 'cycles'), false);
+  assert.equal(text(screen.getByTestId('forecast-cycle-count')), '0 bear markets · 1 bull market');
+  assert.equal(screen.getByLabelText('Bull market 1 start year').value, '2030');
+  assert.equal(save.disabled, true);
+});
+
+test('a save response leaves cycle edits made while the request was pending in the draft', async t => {
+  const initial = [{ kind: 'BEAR', start: '2026-12', durationMonths: 12, percent: '30.00' }];
+  const elsewhere = [{ kind: 'BULL', start: '2030-01', durationMonths: 18, percent: '21.70' }];
+  const writes = [];
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  fetchForecast(t, {
+    settings: { ...defaults, horizonYears: 5, model: 'ADVANCED', cycles: initial },
+    put: body => {
+      writes.push(body);
+      return writes.length === 1 ? pending.then(() => json({ ...body, cycles: elsewhere })) : json(body);
+    },
+  });
+  mountForecast();
+  await ready();
+  edit(horizonLabel, '6');
+  const save = screen.getByRole('button', { name: 'Save', exact: true });
+  fireEvent.click(save);
+  const percent = screen.getByLabelText('Bear market 1 total decline in percent');
+  fireEvent.change(percent, { target: { value: '38' } });
+  await act(async () => release());
+  assert.equal(Object.hasOwn(writes[0], 'cycles'), false);
+  assert.equal(percent.value, '38');
+  assert.equal(save.disabled, false);
+  fireEvent.click(save);
+  await screen.findByText('Saved.');
+  assert.deepEqual(writes[1].cycles, [{ ...initial[0], percent: '38.00' }]);
+});
+
 test('the Advanced add controls stop at 40 events and re-enable on removal', async t => {
   const cycles = Array.from({ length: 40 }, (_, i) => ({
     kind: 'BEAR', start: `${2030 + Math.floor(i / 12)}-${String(i % 12 + 1).padStart(2, '0')}`,

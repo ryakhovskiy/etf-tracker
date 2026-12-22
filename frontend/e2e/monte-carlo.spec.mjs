@@ -17,6 +17,8 @@ for (const theme of themes) {
     await page.goto('/portfolios/1/forecast');
     await ready(page, 'forecast');
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    // A saving gives the paid-in path a nonzero bounding height in Playwright.
+    await page.getByTestId('forecast-saving-1').fill('10,00');
     const byId = suffix => page.getByTestId('forecast-mc-' + suffix);
     const worker = page.waitForEvent('worker');
     await page.getByTestId('forecast-model-MONTE_CARLO').press('Space');

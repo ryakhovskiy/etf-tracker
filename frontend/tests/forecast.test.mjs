@@ -654,9 +654,13 @@ test('a reverted default schedule follows a new forecast month without rewriting
   fireEvent.change(percent, { target: { value: '31' } });
   fireEvent.change(percent, { target: { value: '30' } });
   assert.equal(percent.value, '30');
+  fireEvent.change(percent, { target: { value: '30,5' } });
+  assert.equal(percent.value, '30,5');
+  fireEvent.change(percent, { target: { value: '30' } });
   act(() => percent.blur());
   assert.equal(screen.getByLabelText('Bear market 1 total decline in percent').value, '−30,00');
   assert.equal(screen.getByRole('button', { name: 'Save', exact: true }).disabled, true);
+  assert.equal(text(screen.getByTestId('forecast-save-state')), '');
 
   asOf = '2027-01-15';
   mounted.rerender(tree('dashboard'));

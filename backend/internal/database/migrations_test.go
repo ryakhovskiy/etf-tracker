@@ -56,7 +56,7 @@ func TestLegacyDatabaseMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version, err := provider.GetDBVersion(ctx); err != nil || version != 22 {
+	if version, err := provider.GetDBVersion(ctx); err != nil || version != 23 {
 		t.Fatalf("version=%d err=%v", version, err)
 	}
 	if applied, err := provider.Up(ctx); err != nil || len(applied) != 0 {
@@ -152,12 +152,12 @@ func TestForecastHorizonMigrationPreservesLegacySettings(t *testing.T) {
 		if _, err := provider.Up(ctx); err != nil {
 			t.Fatal(err)
 		}
-		checkVersion(22)
+		checkVersion(23)
 		got, err := s.ForecastSettings(ctx, "alice", p.ID)
-		horizon := 44
+		horizon, model := 44, "SIMPLE"
 		want := ForecastSettings{
 			Scenario: "NORMAL", Rates: ForecastRates{Optimistic: "7.00", Realistic: "5.25", Normal: "1.75", Pessimistic: "-3.00"},
-			Savings: []ForecastSaving{{InstrumentID: 1, Amount: "123.45"}}, HorizonYears: &horizon,
+			Savings: []ForecastSaving{{InstrumentID: 1, Amount: "123.45"}}, HorizonYears: &horizon, Model: &model,
 		}
 		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Fatalf("legacy settings after migration: %+v, want %+v: %v", got, want, err)
@@ -181,6 +181,69 @@ func TestForecastHorizonMigrationPreservesLegacySettings(t *testing.T) {
 		t.Fatalf("rollback left %d horizon columns: %v", columns, err)
 	}
 	migrateAndCheckDefaults()
+}
+
+func TestForecastCyclesMigrationPreservesSavedSettings(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "forecast-22.sqlite")
+	func() {
+		db, err := sql.Open("sqlite", path+"?_pragma=foreign_keys(1)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = db.Close() }()
+		db.SetMaxOpenConns(1)
+		limits, err := loadLimits()
+		if err != nil {
+			t.Fatal(err)
+		}
+		legacy := &Store{db: db, limits: limits}
+		provider, err := legacy.migrationProvider()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := provider.UpTo(ctx, 22); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := legacy.UpsertGoogleUser(ctx, "alice", "alice@example.com", "", ""); err != nil {
+			t.Fatal(err)
+		}
+		p, err := legacy.SavePortfolio(ctx, "alice", 0, "Saved forecast")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := legacy.AddItems(ctx, "alice", p.ID, []int64{1}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(ctx, `INSERT INTO forecast_settings
+			(portfolio_id,scenario,rate_optimistic_e2,rate_realistic_e2,rate_normal_e2,rate_pessimistic_e2,horizon_years)
+			VALUES (?,'NORMAL',700,525,175,-300,15)`, p.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(ctx, `INSERT INTO forecast_savings (portfolio_id,instrument_id,amount_e2)
+			VALUES (?,1,12345)`, p.ID); err != nil {
+			t.Fatal(err)
+		}
+	}()
+
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	portfolios, err := store.Portfolios(ctx, "alice")
+	if err != nil || len(portfolios) != 1 {
+		t.Fatalf("migrated portfolios: %+v, %v", portfolios, err)
+	}
+	got, err := store.ForecastSettings(ctx, "alice", portfolios[0].ID)
+	horizon, model := 15, "SIMPLE"
+	want := ForecastSettings{
+		Scenario: "NORMAL", Rates: ForecastRates{Optimistic: "7.00", Realistic: "5.25", Normal: "1.75", Pessimistic: "-3.00"},
+		Savings: []ForecastSaving{{InstrumentID: 1, Amount: "123.45"}}, HorizonYears: &horizon, Model: &model,
+	}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("migrated settings: %+v, want %+v: %v", got, want, err)
+	}
 }
 
 func TestSessionExpiryAndSubjectBinding(t *testing.T) {

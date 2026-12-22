@@ -113,8 +113,11 @@ html[data-theme^="tech-"] .forecast-mc-head i { border-radius: 2px; }
 
 .forecast-mc { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
 .forecast-mc-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 20px; }
-.forecast-mc-show, .forecast-mc-target { display: grid; gap: 4px; margin: 0; font-size: 12px; color: var(--text-muted); }
-.forecast-mc-show select, .forecast-mc-target input { min-height: 40px; max-width: 100%; }
+.forecast-mc-toolbar > * { min-width: 0; }
+.forecast-mc-show, .forecast-mc-target { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin: 0; max-width: 100%; font-size: 12px; color: var(--text-muted); }
+/* A select is as wide as its longest option (a long ETF name): let it shrink to the column instead. */
+.forecast-mc-show select, .forecast-mc-target input { min-height: 40px; min-width: 0; max-width: 100%; }
+.forecast-mc-show select { width: 100%; }
 .forecast-mc-target input { width: 180px; text-align: right; }
 .forecast-mc-state { margin: 0; font-size: 13px; }
 .forecast-mc[aria-busy="true"] .chart-plot, .forecast-mc[aria-busy="true"] .forecast-tiles { opacity: 0.6; }

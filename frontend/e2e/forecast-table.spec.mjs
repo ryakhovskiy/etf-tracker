@@ -205,6 +205,15 @@ for (const theme of themes) {
     }
     expect(bearPaint.fill, label).not.toBe(bullPaint.fill);
 
+    const bearStripe = plot.locator('.forecast-cycle-stripe[data-kind="BEAR"]');
+    const bullStripe = plot.locator('.forecast-cycle-stripe[data-kind="BULL"]');
+    await expect(bearStripe).toHaveCSS('stroke-dasharray', 'none');
+    await expect(bullStripe).not.toHaveCSS('stroke-dasharray', 'none');
+    for (const stripe of [bearStripe, bullStripe]) {
+      await expect(stripe).toHaveCSS('stroke-opacity', '1');
+      expect((await renderedContrast(stripe, 'stroke')).ratio, label).toBeGreaterThanOrEqual(3);
+    }
+
     await plot.scrollIntoViewIfNeeded();
     const box = await bear.boundingBox();
     const elapsed = Date.parse('2027-02-13') - Date.parse(forecastBasis.asOf);

@@ -25,17 +25,15 @@ export const cycleRanges = {
   bearDecline: [0.22, 0.45],
   bullMonths: [24, 48],
 } as const;
-/** Volatility at which a ticker moves one-for-one with the market cycle; the factor is capped at `betaCap`. */
-export const betaVolatility = 0.16;
-export const betaCap = 2;
-/** The smallest share of a ticker's monthly variance that stays idiosyncratic noise. */
-export const noiseFloor = 0.04;
-
+/** Months before the forecast start at which every path's regime timeline begins, so a path may start mid-gap, mid-bear or mid-bull (only c_t from step 1 on affects prices). */
+export const cycleWarmupMonths = 240;
+/** The share of each ticker's variance at the 12-month horizon that comes from the shared market cycle; the rest is the ticker's own noise. */
+export const CYCLE_SHARE = 0.5;
 /**
- * Long-run variance of the monthly cycle term `c_t`, in (log per month)². Computed once by `cycleVariance(200_000)`
- * (a deterministic long simulation of complete gap + bear + bull cycles) and hard-coded; a test guards it.
+ * Stationary variance V_A of the 12-month sum of the cycle term c_t, in (log)². Computed once by `annualCycleVariance(200_000)`
+ * (a deterministic long simulation of paths with the random starting phase) and hard-coded; a test guards it.
  */
-export const cycleVarianceConstant = 0.0004424134090207499;
+export const annualCycleVarianceConstant = 0.03522369572945911;
 
 // ---- PRNG ----
 
@@ -99,25 +97,30 @@ export function bullGrowth(bearMonths: number, decline: number, bullMonths: numb
 export const bearTerm = (bearMonths: number, decline: number) => Math.log(1 - decline) / bearMonths - lnTarget / 12;
 export const bullTerm = (growth: number) => Math.log(1 + growth) / 12 - lnTarget / 12;
 
-/** One event of a path's regime timeline: `from` and `to` are growth steps (1-based, inclusive), cut at the horizon. */
+/** One event of a path's regime timeline: `from` and `to` are growth steps (1-based, inclusive), clipped to 1..K; `months` is the event's full length. */
 export type CycleEvent = { kind: "BEAR" | "BULL"; from: number; to: number; term: number; months: number };
 
-/** The shared regime timeline of one path: normal gap, bear, bull, gap, bear, … from step 1 to step K. Every event's parameters are drawn in order before it is cut, so a shorter horizon is a prefix of a longer one. */
+/**
+ * The shared regime timeline of one path: normal gap, bear, bull, gap, bear, … generated from `cycleWarmupMonths` months before the forecast start
+ * (step 1 − warm-up) to step K, so the path starts in a random phase. Only the part from step 1 on is returned (events cut at both ends keep their partial part).
+ * Every event's parameters are drawn in order before it is cut, so a shorter horizon is a prefix of a longer one.
+ */
 export function cycleTimeline(K: number, seed: number, path: number): CycleEvent[] {
   const rng = stream(seed, path, 0);
   const events: CycleEvent[] = [];
-  let step = 1;
+  const keep = (event: CycleEvent) => { if (event.to >= 1 && event.from <= K) events.push({ ...event, from: Math.max(1, event.from), to: Math.min(K, event.to) }); };
+  let step = 1 - cycleWarmupMonths;
   while (step <= K) {
     step += intBetween(rng, cycleRanges.gapMonths);
     if (step > K) break;
     const bearMonths = intBetween(rng, cycleRanges.bearMonths), decline = between(rng, cycleRanges.bearDecline);
     const bullMonths = intBetween(rng, cycleRanges.bullMonths);
     const bearEnd = step + bearMonths - 1;
-    events.push({ kind: "BEAR", from: step, to: Math.min(K, bearEnd), term: bearTerm(bearMonths, decline), months: bearMonths });
+    keep({ kind: "BEAR", from: step, to: bearEnd, term: bearTerm(bearMonths, decline), months: bearMonths });
     step = bearEnd + 1;
     if (step > K) break;
     const bullEnd = step + bullMonths - 1;
-    events.push({ kind: "BULL", from: step, to: Math.min(K, bullEnd), term: bullTerm(bullGrowth(bearMonths, decline, bullMonths)), months: bullMonths });
+    keep({ kind: "BULL", from: step, to: bullEnd, term: bullTerm(bullGrowth(bearMonths, decline, bullMonths)), months: bullMonths });
     step = bullEnd + 1;
   }
   return events;
@@ -131,28 +134,32 @@ export function cycleTerms(K: number, seed: number, path: number, into?: Float64
   return out;
 }
 
-/** The long-run variance of c_t: the mean of c² over `cycles` complete gap + bear + bull cycles (the mean of c is 0 by construction). Deterministic; used once to compute `cycleVarianceConstant`. */
-export function cycleVariance(cycles: number, seed: number = mcSeed): number {
-  const rng = stream(seed, -1, 0);
-  let sum = 0, months = 0;
-  for (let i = 0; i < cycles; i++) {
-    const gap = intBetween(rng, cycleRanges.gapMonths);
-    const bearMonths = intBetween(rng, cycleRanges.bearMonths), decline = between(rng, cycleRanges.bearDecline);
-    const bullMonths = intBetween(rng, cycleRanges.bullMonths);
-    const bear = bearTerm(bearMonths, decline), bull = bullTerm(bullGrowth(bearMonths, decline, bullMonths));
-    sum += bearMonths * bear * bear + bullMonths * bull * bull;
-    months += gap + bearMonths + bullMonths;
+/**
+ * The stationary variance V_A of the 12-month sum of c_t: the sample variance of Σ c_t over steps 1..12 across `paths` independent paths
+ * (random starting phase, so the paths are stationary and the mean is about 0). Deterministic; used once to compute `annualCycleVarianceConstant`.
+ * The path keys start far above the simulation's own (0..1999), so this sample is independent of them.
+ */
+export function annualCycleVariance(paths: number, seed: number = mcSeed): number {
+  const terms = new Float64Array(13);
+  let sum = 0, squares = 0;
+  for (let p = 0; p < paths; p++) {
+    cycleTerms(12, seed, 1_000_000 + p, terms);
+    let annual = 0;
+    for (let k = 1; k <= 12; k++) annual += terms[k];
+    sum += annual; squares += annual * annual;
   }
-  return sum / months;
+  const mean = sum / paths;
+  return (squares - paths * mean * mean) / (paths - 1);
 }
 
 // ---- Ticker parameters ----
 
-/** Monthly drift, cycle loading and noise scale of a ticker with median return `mu` and volatility `sigma` (fractions p.a.). */
-export function tickerModel(mu: number, sigma: number, variance: number = cycleVarianceConstant) {
-  const beta = Math.min(sigma / betaVolatility, betaCap);
-  const monthly = (sigma * sigma) / 12;
-  return { drift: Math.log(1 + mu) / 12, beta, noise: Math.sqrt(Math.max(monthly - beta * beta * variance, noiseFloor * monthly)) };
+/**
+ * Monthly drift, cycle loading and noise scale of a ticker with median return `mu` and volatility `sigma` (fractions p.a.).
+ * The cycle takes `CYCLE_SHARE` of the variance at the 12-month horizon: β²·V_A = share·σ², and the ticker's own noise the rest: 12·s² = (1 − share)·σ².
+ */
+export function tickerModel(mu: number, sigma: number, variance: number = annualCycleVarianceConstant) {
+  return { drift: Math.log(1 + mu) / 12, beta: sigma * Math.sqrt(CYCLE_SHARE / variance), noise: sigma * Math.sqrt((1 - CYCLE_SHARE) / 12) };
 }
 
 // ---- Simulation ----

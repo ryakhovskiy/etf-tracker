@@ -39,8 +39,12 @@ const (
 	// The forecast model and the market events of the advanced model.
 	ForecastModelSimple   = "SIMPLE"
 	ForecastModelAdvanced = "ADVANCED"
-	CycleBear             = "BEAR"
-	CycleBull             = "BULL"
+	// ForecastModelMonteCarlo is never stored in forecast_model (its CHECK allows
+	// only SIMPLE and ADVANCED): it is the effective model while the flag of
+	// forecast_monte_carlo is set.
+	ForecastModelMonteCarlo = "MONTE_CARLO"
+	CycleBear               = "BEAR"
+	CycleBull               = "BULL"
 
 	ForecastMaxCycles         = 40
 	forecastMinCycleYear      = 2000
@@ -49,11 +53,24 @@ const (
 	forecastMinCyclePercentE2 = 1     // 0.01 %
 	forecastMaxBearPercentE2  = 9999  // 99.99 %
 	forecastMaxBullPercentE2  = 10000 // 100.00 %
+
+	// The Monte Carlo overrides: at most 100, return -20.00..30.00 and volatility
+	// 1.00..100.00 percent p.a.
+	ForecastMaxMonteCarlo   = 100
+	forecastMinReturnE2     = -2000
+	forecastMaxReturnE2     = 3000
+	forecastMinVolatilityE2 = 100
+	forecastMaxVolatilityE2 = 10000
 )
 
 // clearCyclesSQL removes all saved events of one portfolio (one ? argument: the
 // portfolio id). It runs before a new list is inserted and when the list is reset.
 const clearCyclesSQL = "DELETE FROM forecast_cycles WHERE portfolio_id = ?"
+
+// clearMonteCarloParamsSQL removes all saved overrides of one portfolio (one ?
+// argument: the portfolio id). It runs before a new list is inserted, and only
+// when overrides exist.
+const clearMonteCarloParamsSQL = "DELETE FROM forecast_monte_carlo_params WHERE portfolio_id = ?"
 
 var forecastScenarios = []string{ForecastOptimistic, ForecastRealistic, ForecastNormal, ForecastPessimistic}
 
@@ -266,9 +283,14 @@ type ForecastSettings struct {
 	// HorizonYears is the forecast length in whole years. It is always set in a
 	// response; on a PUT, nil (omitted or null) keeps the stored value.
 	HorizonYears *int `json:"horizonYears"`
-	// Model is SIMPLE or ADVANCED. It is always set in a response; on a PUT, nil
-	// (omitted or null) keeps the stored value.
+	// Model is SIMPLE, ADVANCED or MONTE_CARLO. It is always set in a response; on
+	// a PUT, nil (omitted or null) keeps the stored value.
 	Model *string `json:"model"`
+	// MonteCarlo are the per-ticker overrides of the Monte Carlo model, sorted by
+	// instrument id; a response always has an array (empty for none). On a PUT,
+	// omitted or null keeps the stored list and an array (also an empty one)
+	// replaces it.
+	MonteCarlo []ForecastMonteCarloParam `json:"monteCarlo"`
 	// Cycles are the market events of the advanced model, sorted by start. In a
 	// response nil (JSON null) means the user never saved a list and the frontend
 	// shows its default schedule; otherwise it is the saved list, possibly empty.
@@ -277,6 +299,14 @@ type ForecastSettings struct {
 	Cycles []ForecastCycle `json:"cycles"`
 	// cyclesNull is set by UnmarshalJSON for an explicit "cycles": null.
 	cyclesNull bool
+}
+
+// ForecastMonteCarloParam overrides the estimated return and volatility (percent
+// p.a., two decimals) of one portfolio item; nil follows the estimate.
+type ForecastMonteCarloParam struct {
+	InstrumentID   int64   `json:"instrumentId"`
+	ExpectedReturn *string `json:"expectedReturn"`
+	Volatility     *string `json:"volatility"`
 }
 
 // ForecastCycle is one bear or bull market. Start is "YYYY-MM"; Percent is the
@@ -445,6 +475,18 @@ type forecastParsed struct {
 	horizon  *int    // nil: keep the stored value
 	model    *string // nil: keep the stored value
 	cycles   cyclesChange
+	// monteCarlo is the complete new override list (entries without a value
+	// removed, sorted by instrument id) when mcReplace is set; otherwise the stored
+	// overrides are kept.
+	monteCarlo []parsedMonteCarlo
+	mcReplace  bool
+	// mcIDs are the instrument ids of every sent entry, for the membership check.
+	mcIDs []int64
+}
+
+type parsedMonteCarlo struct {
+	id                   int64
+	returnE2, volatility *int64
 }
 
 // cyclesChange is what a PUT does to the saved event list.
@@ -543,6 +585,49 @@ func parseCycles(in []ForecastCycle, fields map[string]string) []parsedCycle {
 	return out
 }
 
+// parseMonteCarloValue reads an override: nil follows the estimate, otherwise a
+// decimal with up to two decimals within [lo, hi] (x100).
+func parseMonteCarloValue(v *string, lo, hi int64) (n *int64, ok bool) {
+	if v == nil {
+		return nil, true
+	}
+	e2, ok := parseE2(*v)
+	if !ok || e2 < lo || e2 > hi {
+		return nil, false
+	}
+	return &e2, true
+}
+
+// parseMonteCarlo validates the overrides one by one and the count, writing field
+// errors, and returns the entries that carry a value, sorted by instrument id.
+func parseMonteCarlo(in []ForecastMonteCarloParam, fields map[string]string) []parsedMonteCarlo {
+	if len(in) > ForecastMaxMonteCarlo {
+		fields["monteCarlo"] = fmt.Sprintf("Use at most %d overrides.", ForecastMaxMonteCarlo)
+	}
+	out := []parsedMonteCarlo{}
+	seen := map[int64]bool{}
+	for i, e := range in {
+		key := fmt.Sprintf("monteCarlo[%d].", i)
+		if e.InstrumentID < 1 || seen[e.InstrumentID] {
+			fields[key+"instrumentId"] = "Each item may appear once."
+		}
+		seen[e.InstrumentID] = true
+		ret, retOK := parseMonteCarloValue(e.ExpectedReturn, forecastMinReturnE2, forecastMaxReturnE2)
+		if !retOK {
+			fields[key+"expectedReturn"] = "Enter -20 to 30 with up to 2 decimals, or leave it empty."
+		}
+		vol, volOK := parseMonteCarloValue(e.Volatility, forecastMinVolatilityE2, forecastMaxVolatilityE2)
+		if !volOK {
+			fields[key+"volatility"] = "Enter 1 to 100 with up to 2 decimals, or leave it empty."
+		}
+		if retOK && volOK && (ret != nil || vol != nil) {
+			out = append(out, parsedMonteCarlo{e.InstrumentID, ret, vol})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].id < out[j].id })
+	return out
+}
+
 func forecastInvalid(fields map[string]string) error {
 	return &ValidationError{ErrCodeForecastSettings, "Check the highlighted fields.", fields}
 }
@@ -577,8 +662,8 @@ func parseForecastSettings(in ForecastSettings) (forecastParsed, error) {
 	}
 	if in.Model != nil {
 		out.model = in.Model
-		if *in.Model != ForecastModelSimple && *in.Model != ForecastModelAdvanced {
-			fields["model"] = "Choose the Simple or the Advanced model."
+		if *in.Model != ForecastModelSimple && *in.Model != ForecastModelAdvanced && *in.Model != ForecastModelMonteCarlo {
+			fields["model"] = "Choose the Simple, Advanced or Monte Carlo model."
 		}
 	}
 	switch {
@@ -586,6 +671,12 @@ func parseForecastSettings(in ForecastSettings) (forecastParsed, error) {
 		out.cycles = cyclesChange{mode: cyclesReplace, items: parseCycles(in.Cycles, fields)}
 	case in.cyclesNull:
 		out.cycles.mode = cyclesReset
+	}
+	if in.MonteCarlo != nil {
+		out.mcReplace, out.monteCarlo, out.mcIDs = true, parseMonteCarlo(in.MonteCarlo, fields), nil
+		for _, e := range in.MonteCarlo {
+			out.mcIDs = append(out.mcIDs, e.InstrumentID)
+		}
 	}
 	if in.Savings == nil {
 		fields["savings"] = "Send the savings list, empty ([]) for none."
@@ -657,6 +748,14 @@ func readForecastSettings(ctx context.Context, q forecastQuerier, id int64) (For
 		return out, err
 	}
 	out.Cycles = cycles
+	if selected, err := monteCarloSelected(ctx, q, id); err != nil {
+		return out, err
+	} else if selected {
+		model = ForecastModelMonteCarlo
+	}
+	if out.MonteCarlo, err = readMonteCarloParams(ctx, q, id); err != nil {
+		return out, err
+	}
 	rows, err := q.QueryContext(ctx, `SELECT instrument_id,amount_e2 FROM forecast_savings WHERE portfolio_id=? ORDER BY instrument_id`, id)
 	if err != nil {
 		return out, err
@@ -670,6 +769,41 @@ func readForecastSettings(ctx context.Context, q forecastQuerier, id int64) (For
 		out.Savings = append(out.Savings, ForecastSaving{InstrumentID: instrument, Amount: signedE2(amount)})
 	}
 	return out, rows.Err()
+}
+
+// monteCarloSelected reports whether Monte Carlo is the chosen model.
+func monteCarloSelected(ctx context.Context, q forecastQuerier, id int64) (bool, error) {
+	var selected int
+	err := q.QueryRowContext(ctx, `SELECT selected FROM forecast_monte_carlo WHERE portfolio_id=?`, id).Scan(&selected)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	return selected == 1, err
+}
+
+// readMonteCarloParams reads the overrides sorted by instrument id (never nil).
+func readMonteCarloParams(ctx context.Context, q forecastQuerier, id int64) ([]ForecastMonteCarloParam, error) {
+	rows, err := q.QueryContext(ctx, `SELECT instrument_id,expected_return_e2,volatility_e2 FROM forecast_monte_carlo_params WHERE portfolio_id=? ORDER BY instrument_id`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	list := []ForecastMonteCarloParam{}
+	for rows.Next() {
+		var p ForecastMonteCarloParam
+		var ret, vol sql.NullInt64
+		if err := rows.Scan(&p.InstrumentID, &ret, &vol); err != nil {
+			return nil, err
+		}
+		if ret.Valid {
+			p.ExpectedReturn = ptr(signedE2(ret.Int64))
+		}
+		if vol.Valid {
+			p.Volatility = ptr(signedE2(vol.Int64))
+		}
+		list = append(list, p)
+	}
+	return list, rows.Err()
 }
 
 // readForecastModel reads the model into model and returns the saved events:
@@ -713,8 +847,28 @@ func writeForecastModel(ctx context.Context, c *sql.Conn, id int64, p forecastPa
 		return err
 	}
 	hadList := saved == 1
+	// Monte Carlo is a flag in its own table; forecast_model keeps the last
+	// Simple or Advanced choice. A PUT with another model clears the flag.
+	flagBefore, err := monteCarloSelected(ctx, c, id)
+	if err != nil {
+		return err
+	}
+	flag := flagBefore
 	if p.model != nil {
-		model = *p.model
+		if *p.model == ForecastModelMonteCarlo {
+			flag = true
+		} else {
+			model, flag = *p.model, false
+		}
+	}
+	if flag != flagBefore {
+		sel := 0
+		if flag {
+			sel = 1
+		}
+		if _, err := c.ExecContext(ctx, `INSERT INTO forecast_monte_carlo(portfolio_id,selected) VALUES(?,?) ON CONFLICT(portfolio_id) DO UPDATE SET selected=excluded.selected`, id, sel); err != nil {
+			return err
+		}
 	}
 	switch p.cycles.mode {
 	case cyclesReset:
@@ -738,6 +892,30 @@ func writeForecastModel(ctx context.Context, c *sql.Conn, id int64, p forecastPa
 	}
 	for _, ev := range p.cycles.items {
 		if _, err := c.ExecContext(ctx, `INSERT INTO forecast_cycles(portfolio_id,start_ym,kind,duration_months,percent_e2) VALUES(?,?,?,?,?)`, id, ev.start, ev.kind, ev.months, ev.percentE2); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// writeMonteCarloParams replaces the stored overrides when the PUT sent a list
+// and keeps them otherwise.
+func writeMonteCarloParams(ctx context.Context, c *sql.Conn, id int64, p forecastParsed) error {
+	if !p.mcReplace {
+		return nil
+	}
+	var existing int
+	if err := c.QueryRowContext(ctx, `SELECT COUNT(*) FROM forecast_monte_carlo_params WHERE portfolio_id=?`, id).Scan(&existing); err != nil {
+		return err
+	}
+	// Nothing to clear on a first save.
+	if existing > 0 {
+		if _, err := c.ExecContext(ctx, clearMonteCarloParamsSQL, id); err != nil {
+			return err
+		}
+	}
+	for _, e := range p.monteCarlo {
+		if _, err := c.ExecContext(ctx, `INSERT INTO forecast_monte_carlo_params(portfolio_id,instrument_id,expected_return_e2,volatility_e2) VALUES(?,?,?,?)`, id, e.id, e.returnE2, e.volatility); err != nil {
 			return err
 		}
 	}
@@ -774,6 +952,15 @@ func (s *Store) SaveForecastSettings(ctx context.Context, user string, id int64,
 				fields[fmt.Sprintf("savings[%d].instrumentId", i)] = "This item is not in the portfolio."
 			}
 		}
+		for i, mid := range p.mcIDs {
+			var n int
+			if err := c.QueryRowContext(ctx, `SELECT COUNT(*) FROM portfolio_items WHERE portfolio_id=? AND instrument_id=?`, id, mid).Scan(&n); err != nil {
+				return err
+			}
+			if n == 0 {
+				fields[fmt.Sprintf("monteCarlo[%d].instrumentId", i)] = "This item is not in the portfolio."
+			}
+		}
 		if len(fields) > 0 {
 			return forecastInvalid(fields)
 		}
@@ -795,6 +982,9 @@ func (s *Store) SaveForecastSettings(ctx context.Context, user string, id int64,
 			}
 		}
 		if err := writeForecastModel(ctx, c, id, p); err != nil {
+			return err
+		}
+		if err := writeMonteCarloParams(ctx, c, id, p); err != nil {
 			return err
 		}
 		saved, err = readForecastSettings(ctx, c, id)

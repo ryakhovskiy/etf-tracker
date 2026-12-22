@@ -550,9 +550,10 @@ test('switching from Simple changes the live forecast and saves Advanced without
 });
 
 test('the Advanced event editor adds, edits, validates, removes and resets absolute months', async t => {
-  let saved = { ...defaults, horizonYears: 5, model: 'ADVANCED', cycles: [] };
+  let saved = { ...defaults, savings: [{ instrumentId: 2, amount: '50.00' }], horizonYears: 5, model: 'ADVANCED', cycles: [] };
   const writes = [];
   fetchForecast(t, {
+    data: { ...basis, items: [item, unheld] },
     settings: () => saved,
     put: body => { writes.push(body); saved = { ...saved, ...body }; return json(saved); },
   });
@@ -561,6 +562,8 @@ test('the Advanced event editor adds, edits, validates, removes and resets absol
   const count = screen.getByTestId('forecast-cycle-count');
   const save = screen.getByRole('button', { name: 'Save', exact: true });
   const change = (field, value) => fireEvent.change(field, { target: { value } });
+  const invested = () => tileValues(2031)[0];
+  assert.equal(invested(), '3.067,89 €');
   assert.match(text(count), /0 bear markets.*0 bull markets/);
   fireEvent.click(screen.getByRole('button', { name: 'Add bear market' }));
   fireEvent.click(screen.getByRole('button', { name: 'Add bull market' }));
@@ -587,6 +590,8 @@ test('the Advanced event editor adds, edits, validates, removes and resets absol
     assert.equal(field.getAttribute('aria-invalid'), 'true');
     assert.match(text(document.getElementById(field.getAttribute('aria-describedby'))), message);
     assert.equal(save.disabled, true);
+    assert.equal(invested(), '3.067,89 €');
+    assert.ok(table().getByRole('columnheader', { name: 'BET', exact: true }));
     fireEvent.click(save);
     assert.deepEqual(writes, []);
     change(field, valid);
@@ -596,6 +601,7 @@ test('the Advanced event editor adds, edits, validates, removes and resets absol
   assert.match(text(screen.getByTestId('forecast-cycle-0-overlap')), /Bull market 1/);
   assert.match(text(screen.getByTestId('forecast-cycle-1-overlap')), /Bear market 1/);
   assert.equal(save.disabled, true);
+  assert.equal(invested(), '3.067,89 €');
   change(bullMonth, '12');
   assert.equal(save.disabled, false);
   fireEvent.click(screen.getByRole('button', { name: 'Remove Bull market 1' }));
@@ -621,7 +627,10 @@ test('editing one untouched event writes the complete schedule as absolute calen
   });
   mountForecast();
   await ready();
-  edit('Bear market 1 total decline in percent', '-31');
+  const percent = screen.getByRole('textbox', { name: 'Bear market 1 total decline in percent' });
+  fireEvent.change(percent, { target: { value: '31' } });
+  fireEvent.blur(percent);
+  assert.equal(percent.value, '−31,00');
   fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }));
   await screen.findByText('Saved.');
   assert.equal(writes[0].cycles.length, 16);

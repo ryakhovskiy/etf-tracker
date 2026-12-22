@@ -215,12 +215,13 @@ for (const theme of themes) {
 
     const percent = page.getByRole('textbox', { name: 'Bear market 1 total decline in percent' });
     await expect(percent).toHaveValue('−30,00');
-    await percent.fill('−31,25');
+    await percent.fill('31.25');
     await expect(percent).toBeFocused();
     await expect(percent).toHaveAttribute('aria-invalid', 'false');
     await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
     const add = page.getByRole('button', { name: 'Add bull market', exact: true });
     await add.click();
+    await expect(percent).toHaveValue('−31,25');
     await expect(page.getByTestId('forecast-cycle-count')).toHaveText('8 bear markets · 9 bull markets');
     await expect(page.getByTestId('forecast-cycle-16-outside')).toHaveText('outside the forecast');
     await assertNoOverflow(page, `${label}/Advanced edited`);

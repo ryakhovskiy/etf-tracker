@@ -137,7 +137,7 @@ export function parseMcDrafts(drafts: Record<number, McOverrideDraft>, instrumen
   return { overrides, errors, valid };
 }
 
-const sameOverrides = (a: readonly McOverride[], b: readonly McOverride[]) => JSON.stringify(normalizeOverrides(a)) === JSON.stringify(normalizeOverrides(b));
+export const sameOverrides = (a: readonly McOverride[], b: readonly McOverride[]) => JSON.stringify(normalizeOverrides(a)) === JSON.stringify(normalizeOverrides(b));
 const normalizeOverrides = (list: readonly McOverride[]) => list.filter(item => item.expectedReturn !== null || item.volatility !== null).map(({ instrumentId, expectedReturn, volatility }) => ({ instrumentId, expectedReturn, volatility })).sort((a, b) => a.instrumentId - b.instrumentId);
 /** What to put in the PUT body for the overrides: undefined (leave the key out) while they equal the server's, otherwise the whole list. */
 export const monteCarloPatch = (draft: readonly McOverride[], saved: readonly McOverride[]): McOverride[] | undefined => sameOverrides(draft, saved) ? undefined : normalizeOverrides(draft);

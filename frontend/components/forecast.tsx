@@ -8,10 +8,10 @@ import { instrumentColor, instrumentSlot } from "../lib/colors";
 import {
   cycleDurationMax, cycleInWindow, cycleKindLabels, cycleLastMonth, cycleMax, cycleMonthLabel, cycleMonthNames, cycleNames, cycleRegimes, cycleSpans, cyclesPatch, defaultCycles, defaultRates, draftFromCycle,
   draftsFromOverrides, forecastChartData, forecastModelLabels, forecastModels, formatForecastUnits, horizonEnd, horizonMax, horizonMin, monteCarloPatch, newCycleDraft, parseCycleDrafts, parseCyclePercent, parseHorizon, parseMcDrafts, parseRate, parseSaving, project,
-  scenarioLabels, scenarios, settingsBody, settingsCycles, settingsHorizon, sameCycles, settingsModel, settingsMonteCarlo, showCyclePercent, sortCycles, visibleProjection,
+  sameOverrides, scenarioLabels, scenarios, settingsBody, settingsCycles, settingsHorizon, sameCycles, settingsModel, settingsMonteCarlo, showCyclePercent, sortCycles, visibleProjection,
   type Cycle, type CycleDraft, type CycleKind, type CycleRegime, type CycleSpan, type ForecastBasis, type ForecastModel, type ForecastSettings, type McOverrideDraft, type Projection, type Scenario,
 } from "../lib/forecast";
-import { mcIncluded, mcParams, type McParams } from "../lib/monte-carlo-input";
+import { mcParams, type McParams } from "../lib/monte-carlo-input";
 import { axisEuro, dateLabel } from "../lib/performance";
 import { euro } from "../lib/transactions";
 import { ChartShell } from "./chart-shell";
@@ -364,8 +364,8 @@ export function Forecast({ id }: { id: string }) {
   // Monte Carlo: the estimates (loaded once the model is selected), the tickers in the projection and the parameters in force for each.
   const estimates = useEstimates(id, model === "MONTE_CARLO" && !!basis, instrumentIds.join(","));
   const liveSavings = useMemo(() => Object.fromEntries((JSON.parse(savingsKey) as { instrumentId: number; amount: string }[]).map(s => [s.instrumentId, s.amount])) as Record<number, string>, [savingsKey]);
-  const mcItems = useMemo(() => basis ? mcIncluded(basis.items, liveSavings) : [], [basis, liveSavings]);
-  const mcParamsById = useMemo(() => Object.fromEntries(mcItems.map(item => [item.instrumentId, mcParams(estimates.byId[item.instrumentId], drafts?.mc[item.instrumentId])])) as Record<number, McParams>, [mcItems, estimates.byId, drafts?.mc]);
+  // Every item of the basis has a parameter row and is validated, whether or not it is simulated right now (an unheld ticker without a saving is not).
+  const mcParamsById = useMemo(() => Object.fromEntries((basis?.items ?? []).map(item => [item.instrumentId, mcParams(estimates.byId[item.instrumentId], drafts?.mc[item.instrumentId])])) as Record<number, McParams>, [basis, estimates.byId, drafts?.mc]);
   const changeMc = (itemId: number, patch: Partial<McOverrideDraft>) => edit(d => ({ ...d, mc: { ...d.mc, [itemId]: { ...(d.mc[itemId] ?? { expectedReturn: null, volatility: null }), ...patch } } }));
   const resetMc = (itemId: number) => edit(d => ({ ...d, mc: Object.fromEntries(Object.entries(d.mc).filter(([key]) => Number(key) !== itemId)) }));
   // One owner for the legend toggles: the chart, the tiles and the table all read them. Ids of items that left the projection are ignored by visibleProjection.
@@ -381,6 +381,7 @@ export function Forecast({ id }: { id: string }) {
     if (!body || invalid || saveInFlight.current) return;
     saveInFlight.current = true;
     const sentCycles = cycleDrafts;
+    const sentMc = drafts?.mc ?? {};
     setSaving(true);
     setSaveState({ status: "saving", message: "" });
     try {
@@ -392,6 +393,12 @@ export function Forecast({ id }: { id: string }) {
         const returned = settingsCycles(next);
         const stale = sentCycles === null ? returned !== null : returned === null || !sameCycles(cycleResult.cycles as Cycle[], returned);
         if (stale) setDrafts(current => current && current.cycles === sentCycles ? { ...current, cycles: returned?.map(cycle => draftFromCycle(cycle, nextKey())) ?? null } : current);
+      }
+      // Likewise for the Monte Carlo overrides: a PUT without them leaves the stored list alone, so a returned list that differs from what the drafts show was saved elsewhere.
+      // Take it over unless the overrides were edited meanwhile.
+      if (body.monteCarlo === undefined && mcResult.valid) {
+        const returned = settingsMonteCarlo(next);
+        if (!sameOverrides(returned, mcResult.overrides)) setDrafts(current => current && JSON.stringify(current.mc) === JSON.stringify(sentMc) ? { ...current, mc: draftsFromOverrides(returned) } : current);
       }
       setSaveState({ status: "saved", message: "Saved." });
     } catch (e) {
@@ -460,7 +467,7 @@ export function Forecast({ id }: { id: string }) {
         </div>
         {model === "ADVANCED" && <CycleEditor shown={shownCycles} edited={cycleDrafts !== null} result={cycleResult} start={basis.asOf} windowMonths={horizonYears === null ? null : 12 * horizonYears}
           onChange={next => edit(d => ({ ...d, cycles: next }))} canRevert={savedCycles === null} />}
-        {model === "MONTE_CARLO" && <McParameters items={mcItems} drafts={drafts.mc} result={mcResult} estimates={estimates} onChange={changeMc} onReset={resetMc} />}
+        {model === "MONTE_CARLO" && <McParameters items={basis.items} drafts={drafts.mc} result={mcResult} estimates={estimates} onChange={changeMc} onReset={resetMc} />}
         <div className="forecast-save">
           <button type="button" className="primary" data-testid="forecast-save" disabled={!dirty || invalid || saving} onClick={() => void save()}>{saving ? "Saving…" : "Save"}</button>
           <span className="forecast-save-state" role="status" data-testid="forecast-save-state" data-state={saveState.status === "idle" && dirty ? "unsaved" : saveState.status}>

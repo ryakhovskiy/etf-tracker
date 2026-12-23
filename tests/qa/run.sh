@@ -24,6 +24,7 @@ tests/qa/run.sh backend [--race] [--up-only]
 tests/qa/run.sh frontend
 tests/qa/run.sh e2e-dev [Playwright args]
 tests/qa/run.sh e2e-prod [Playwright args]
+tests/qa/run.sh ci <commit>
 tests/qa/run.sh all [commit]
 tests/qa/run.sh start <step> [args]
 tests/qa/run.sh status | stop | cleanup
@@ -195,6 +196,15 @@ backend() (
   fi
 )
 
+backend_checks() (
+  cd "$worktree/backend" || exit 1
+  export GOLANGCI_LINT_CACHE="$qa/lint-cache"
+  /home/kr/go/bin/golangci-lint version &&
+    /home/kr/go/bin/golangci-lint run --timeout=10m ./... &&
+    /home/kr/go/bin/gosec -version &&
+    /home/kr/go/bin/gosec ./...
+)
+
 frontend() (
   cd "$worktree/frontend" || exit 1
   local cpu
@@ -310,11 +320,23 @@ perform_step() {
   local step=$1
   shift
   case $step in
-    prepare) prepare ;;
+    prepare|browser-prepare) prepare ;;
     backend) backend "$@" ;;
+    backend-checks) backend_checks ;;
     frontend) frontend ;;
+    build) (cd "$worktree/frontend" && check_swc && npm run build) ;;
     e2e-dev) e2e_dev "$@" ;;
     e2e-prod) e2e_prod "$@" ;;
+    ci)
+      record_step prepare &&
+        record_step backend --race --up-only &&
+        record_step backend-checks &&
+        record_step frontend &&
+        record_step build &&
+        record_step browser-prepare &&
+        record_step e2e-dev &&
+        record_step e2e-prod --project=pwa-360 --project=pwa-375 --project=pwa-1280
+      ;;
     all)
       record_step prepare &&
         record_step backend --race &&
@@ -385,7 +407,7 @@ start_step() {
 status() {
   local step pid state
   check_logs
-  for step in prepare backend frontend e2e-dev e2e-prod all; do
+  for step in prepare backend backend-checks frontend build browser-prepare e2e-dev e2e-prod ci all; do
     if [[ -f "$logs/$step.exit" ]]; then
       state="exit $(<"$logs/$step.exit")"
     elif pid=$(live_pid "$logs/$step.pid"); then
@@ -585,7 +607,7 @@ validate_step() {
   local step=$1 arg
   shift
   case $step in
-    prepare) (($# == 1)) || die "Usage: tests/qa/run.sh prepare <commit>" ;;
+    prepare|ci) (($# == 1)) || die "Usage: tests/qa/run.sh $step <commit>" ;;
     backend)
       for arg in "$@"; do
         [[ $arg == --race || $arg == --up-only ]] || die "Use backend [--race] [--up-only]."
@@ -638,11 +660,11 @@ shift
 validate_step "$step" "$@"
 if [[ $step == e2e-* ]]; then set -- "${playwright_args[@]}"; fi
 lock_controls
-if [[ $step == prepare || $step == all ]]; then open_session; else require_session; fi
+if [[ $step == prepare || $step == ci || $step == all ]]; then open_session; else require_session; fi
 lock_session
 check_state
 case $step in
-  prepare) checkout_commit "$1"; rm -f -- "$qa/prepared" ;;
+  prepare|ci) checkout_commit "$1"; rm -f -- "$qa/prepared" ;;
   all)
     if (($# == 1)); then checkout_commit "$1"
     elif [[ -d "$worktree" ]]; then checkout_commit "$(git -C "$worktree" rev-parse HEAD)"

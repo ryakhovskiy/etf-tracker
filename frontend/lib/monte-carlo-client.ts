@@ -2,12 +2,19 @@
 import { progressStep, simulationSteps, type McInput, type McResult } from "./monte-carlo";
 
 export type McJob = { promise: Promise<McResult>; /** Stops the work; the promise then never settles and no more progress is reported. */ cancel: () => void };
-/** Gets the progress fraction (0..1) each time it has grown by about 2 %. */
+/** Gets the progress fraction (0..1): at most every ~2 %, never going backwards (also not across a worker-to-main-thread fallback), and 1 when a run completes. */
 export type McProgress = (fraction: number) => void;
 
 let jobId = 0;
 /** How long the main-thread fallback works before it lets the page breathe. */
 const sliceMs = 12;
+
+/** Wraps a callback so it only ever sees increasing values: a fallback that restarts the same job from 0 stays silent until it passes what the worker had reported. */
+function monotonic(onProgress?: McProgress): { emit: McProgress; finish: () => void } {
+  let highest = -1;
+  const emit: McProgress = fraction => { if (onProgress && fraction > highest) { highest = fraction; onProgress(fraction); } };
+  return { emit, finish: () => emit(1) };
+}
 
 function runOnMainThread(input: McInput, onProgress?: McProgress): McJob {
   let cancelled = false, timer: ReturnType<typeof setTimeout> | undefined;
@@ -20,7 +27,7 @@ function runOnMainThread(input: McInput, onProgress?: McProgress): McJob {
       try {
         for (;;) {
           const step = steps.next();
-          if (step.done) { resolve(step.value); return; }
+          if (step.done) { onProgress?.(1); resolve(step.value); return; }
           if (onProgress && step.value - reported >= progressStep) { reported = step.value; onProgress(step.value); }
           if (Date.now() - started >= sliceMs) break;
         }
@@ -34,7 +41,8 @@ function runOnMainThread(input: McInput, onProgress?: McProgress): McJob {
 }
 
 /** Starts a simulation. A fresh worker per job, so cancelling really stops the computation. */
-export function runSimulation(input: McInput, onProgress?: McProgress): McJob {
+export function runSimulation(input: McInput, callback?: McProgress): McJob {
+  const { emit: onProgress, finish } = monotonic(callback);
   if (typeof Worker === "undefined") return runOnMainThread(input, onProgress);
   let worker: Worker;
   try {
@@ -47,9 +55,9 @@ export function runSimulation(input: McInput, onProgress?: McProgress): McJob {
   const promise = new Promise<McResult>((resolve, reject) => {
     worker.onmessage = (event: MessageEvent<{ id: number; progress?: number; result?: McResult; error?: string }>) => {
       if (event.data.id !== id || done) return;
-      if (event.data.progress !== undefined) { onProgress?.(event.data.progress); return; }
+      if (event.data.progress !== undefined) { onProgress(event.data.progress); return; }
       done = true; worker.terminate();
-      if (event.data.result) resolve(event.data.result); else reject(new Error(event.data.error ?? "Simulation failed"));
+      if (event.data.result) { finish(); resolve(event.data.result); } else reject(new Error(event.data.error ?? "Simulation failed"));
     };
     // A worker that cannot load (blocked, unsupported module workers) falls back to the main thread.
     worker.onerror = event => {

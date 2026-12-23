@@ -367,14 +367,18 @@ export function* simulationSteps(input: McInput): Generator<number, McResult, un
  * Simulates every ticker over `paths` paths. The regime timeline of a path is keyed by (seed, path), each ticker's noise by (seed, path, instrumentId):
  * adding or hiding a ticker never changes another ticker's paths. The total is summed path by path, then read as percentiles.
  * Monthly log return r = ln(1+μ)/12 + β·c + s·ε, price × exp(r); savings buy units at that path's price; dividends are paid monthly at today's yield on the path's price, as `project` does.
- * `onProgress` (optional) gets the progress fraction each time it has grown by `progressStep`; it never changes the result.
+ * `onProgress` (optional) gets the progress fraction each time it has grown by `progressStep`, and 1 when the run is complete; it never changes the result.
  */
 export function simulate(input: McInput, onProgress?: (fraction: number) => void): McResult {
   const steps = simulationSteps(input);
   let reported = 0;
   for (;;) {
     const step = steps.next();
-    if (step.done) return step.value;
+    if (step.done) {
+      // The last step is a little short of the end; a finished run always reports 1.
+      if (onProgress && reported < 1) onProgress(1);
+      return step.value;
+    }
     if (onProgress && step.value - reported >= progressStep) { reported = step.value; onProgress(step.value); }
   }
 }

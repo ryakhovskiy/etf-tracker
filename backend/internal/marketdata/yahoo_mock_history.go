@@ -31,8 +31,8 @@ const mockOriginDay = "2010-01-01"
 
 // mockOriginDayNumber is mockOriginDay as whole days since 1970-01-01. The walk
 // counts days up from it, so the shock key is unsigned at its source and needs
-// no signed-to-unsigned conversion. Changing it changes every mock close, which
-// the mock history tests would catch.
+// no signed-to-unsigned conversion. Keep this value in sync with mockOriginDay
+// to preserve the generated closes.
 const mockOriginDayNumber uint64 = 14610
 
 // splitmix64 is a small deterministic hash used for the shocks.

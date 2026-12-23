@@ -52,6 +52,11 @@ export const rules = [
   ...["--chart-all", "--chart-invested"].map((s) => [s, ["--surface", "--surface-raised"], 3, "dashboard All-mode area and invested line"]),
   // Where purchase value equals the invested amount the two strokes coincide: they must still tell apart (the line is also dashed).
   ["--chart-invested", ["--chart-all"], 3, "invested line over the All-mode area"],
+  // Monte Carlo fan: the median line and the paid-in line (the P25-P75 and P10-P90 bands are the median colour at low opacity behind them).
+  ...["--fan-median", "--fan-paid"].map((s) => [s, ["--surface", "--surface-raised"], 3, "forecast Monte Carlo fan lines"]),
+  ["--fan-paid", ["--fan-median"], 3, "paid-in line over the fan's median colour"],
+  // The simulation progress bar fills with the median colour over a --surface-sunken track bordered by --border-strong (3:1 on the surface, above).
+  ["--fan-median", ["--surface-sunken"], 3, "progress bar fill on its track"],
   ...["a", "b", "c", "d", "e"].map((s) => [`--div-ex-${s}`, ["--surface"], 3, "ex-date shade (full opacity)"]),
 ];
 
@@ -61,6 +66,12 @@ const blend = (fg, bg, alpha) => "#" + [1, 3, 5].map((i) => Math.round(parseInt(
 export function forecastTint(css = readFileSync(FORECAST_CSS, "utf8")) {
   const m = /--forecast-tint:\s*([\d.]+)%/.exec(css);
   return m ? Number(m[1]) / 100 : null;
+}
+
+/** The shares of the median colour in the Monte Carlo fan's outer (P10-P90) and inner (P25-P75) bands, read from forecast.css (`--fan-outer: 24%`), as fractions. */
+export function fanShares(css = readFileSync(FORECAST_CSS, "utf8")) {
+  const outer = /--fan-outer:\s*([\d.]+)%/.exec(css), inner = /--fan-inner:\s*([\d.]+)%/.exec(css);
+  return outer && inner ? { outer: Number(outer[1]) / 100, inner: Number(inner[1]) / 100 } : null;
 }
 
 /** Checks every theme in tokens.css (or the given CSS text). Pure: returns the result, prints nothing. */
@@ -99,6 +110,19 @@ export function checkThemeContrast(css = readFileSync(TOKENS, "utf8"), forecastC
         const r = ratio(vars[fg], bg);
         if (r < 4.5) failures.push(`FAIL ${name}: ${fg} on --series-${n} at ${tint * 100}% over ${base} = ${r.toFixed(2)} (< 4.5) [${why}]`);
       }
+    }
+  }
+  // Monte Carlo fan: the median and paid-in lines are drawn on a --surface halo (they share a colour with the bands), so their contrast is the one against --surface (rules above).
+  // The bands themselves must tell apart from the surface and from each other once composited: outer band over the surface, inner band over the outer one.
+  const shares = fanShares(forecastCss);
+  if (!shares) failures.push("MISSING forecast.css: --fan-outer or --fan-inner");
+  else for (const [name, vars] of Object.entries(themes)) {
+    const surface = vars["--surface"], median = vars["--fan-median"];
+    if (!surface || !median) continue;
+    const outer = blend(median, surface, shares.outer), inner = blend(median, outer, shares.inner);
+    for (const [a, b, min, why] of [[outer, surface, 1.3, "outer fan band (P10-P90) over the surface"], [inner, outer, 1.5, "inner fan band (P25-P75) over the outer band"]]) {
+      const r = ratio(a, b);
+      if (r < min) failures.push(`FAIL ${name}: ${why} = ${r.toFixed(2)} (< ${min}) [bands must tell apart]`);
     }
   }
   return { themeCount: Object.keys(themes).length, themes: Object.keys(themes), failures };

@@ -95,6 +95,9 @@ test('keyboard reorder announces positions and persists the resulting order', as
     await tiles(page).first().focus();
     await page.keyboard.press('Space');
     await expect(page.getByText(/Picked up favorite .*Position 1 of 2/)).toBeAttached();
+    await expect(page.locator('.favorite-tile.is-lifted')).toBeVisible();
+    // dnd-kit defers the arrow-key listener until the next task. Let the lift render before moving.
+    await page.evaluate(() => new Promise(resolve => setTimeout(() => requestAnimationFrame(resolve), 0)));
     await page.keyboard.press('ArrowRight');
     await expect(page.getByText(/Moved .*position 2 of 2/)).toBeAttached();
     await page.keyboard.press('Space');

@@ -974,7 +974,17 @@ func (MockYahoo) Get(ctx context.Context, rawURL string) (int, http.Header, []by
 		}
 		return 404, h, read("chart-not-found"), nil
 	case strings.HasPrefix(u.Path, "/v8/finance/chart/"):
-		switch strings.TrimPrefix(u.Path, "/v8/finance/chart/") {
+		symbol := strings.TrimPrefix(u.Path, "/v8/finance/chart/")
+		p1, _ := strconv.ParseInt(q.Get("period1"), 10, 64)
+		p2, _ := strconv.ParseInt(q.Get("period2"), 10, 64)
+		if p2-p1 > mockLongHistoryDays*86400 {
+			// A long history (the Monte Carlo estimates): a generated series, as the
+			// recorded fixtures hold only ten bars.
+			if b, ok := mockLongHistory(symbol, time.Unix(p1, 0).UTC(), time.Unix(p2, 0).UTC()); ok {
+				return 200, h, b, nil
+			}
+		}
+		switch symbol {
 		case "SAP.DE":
 			return 200, h, read("chart-sap"), nil
 		case "VHYD.L":

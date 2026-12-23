@@ -8,7 +8,31 @@ dependency caches, Playwright and its installed Chromium. It expects Linux
 Prepare commits and test code you trust. Build configuration and test code run
 under your account.
 
-## Full verification
+## Local CI gate
+
+Start with a clean QA session and name the final commit explicitly.
+
+```sh
+tests/qa/run.sh start ci HEAD
+tests/qa/run.sh status
+tests/qa/run.sh cleanup
+```
+
+Wait for `ci` to exit before cleanup. Check that the logged commit still
+matches the branch tip. The gate stops on the first failure and logs each step.
+
+1. `prepare` installs the frontend dependencies offline. `backend --race --up-only`
+   runs vet and both test passes with the seven rollback tests excluded.
+2. `backend-checks` runs the installed `/home/kr/go/bin/golangci-lint run --timeout=10m ./...`
+   and `/home/kr/go/bin/gosec ./...` from the backend. Both versions are logged.
+   The installed gosec build may differ from CI's `gosec@latest`.
+3. `frontend` runs tests, type checking and contrast checks. `build` runs
+   `npm run build` without a build ID override.
+4. `browser-prepare` repeats the offline npm install. `e2e-dev` runs the
+   mobile, desktop and mobile-narrow projects. `e2e-prod` rebuilds with the commit
+   ID and runs only pwa-360, pwa-375 and pwa-1280 on the standalone server.
+
+## Full verification including rollback tests
 
 ```sh
 tests/qa/run.sh start all HEAD
@@ -43,12 +67,14 @@ commit, this runs its Daily prices browser cases in one project.
 tests/qa/run.sh start e2e-dev --project=mobile-narrow --grep 'Daily prices switches'
 ```
 
-When verification must avoid migration rollbacks, run the individual steps
-with `start backend --race --up-only` for the backend. The `all` step includes
-the migration rollback tests.
+When verification must avoid migration rollbacks, use `start ci <commit>` or
+`start backend --race --up-only`. The `all` step includes the migration rollback
+tests and omits the lint and security checks.
 
-Browser steps accept `--project`, `--grep`, `--grep-invert`, `--list` and spec
-paths such as `e2e/portfolio-order-daily-values.spec.mjs`.
+Browser steps accept `--project`, `--grep`, `--grep-invert`, `--list`, `--repeat-each=N`
+and spec paths such as `e2e/portfolio-order-daily-values.spec.mjs`.
+Use a positive integer for `N` to run each selected test that many times.
+Playwright reports each repetition separately and keeps retries disabled.
 
 The runner sets CI and mock-market-data mode, disables Next.js telemetry and
 uses same-origin API URLs. Go uses `GOPROXY=off`, the installed toolchain and

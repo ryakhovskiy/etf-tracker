@@ -73,6 +73,7 @@ func TestForecastQARoutesRequireSessionAndOwner(t *testing.T) {
 	path := fmt.Sprintf("/api/portfolios/%d", foreign.ID)
 	for _, route := range []struct{ method, suffix, body string }{
 		{"GET", "/forecast", ""},
+		{"GET", "/forecast-estimates", ""},
 		{"GET", "/forecast-settings", ""},
 		{"PUT", "/forecast-settings", `{"scenario":"REALISTIC","rates":{"OPTIMISTIC":"7","REALISTIC":"5","NORMAL":"2","PESSIMISTIC":"-3"},"savings":[],"horizonYears":60}`},
 	} {

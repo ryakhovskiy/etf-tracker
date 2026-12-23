@@ -7,13 +7,15 @@ import { chartTickLabel, type ChartRange } from "../lib/chart-range";
 import { instrumentColor, instrumentSlot } from "../lib/colors";
 import {
   cycleDurationMax, cycleInWindow, cycleKindLabels, cycleLastMonth, cycleMax, cycleMonthLabel, cycleMonthNames, cycleNames, cycleRegimes, cycleSpans, cyclesPatch, defaultCycles, defaultRates, draftFromCycle,
-  forecastChartData, forecastModelLabels, forecastModels, formatForecastUnits, horizonEnd, horizonMax, horizonMin, newCycleDraft, parseCycleDrafts, parseCyclePercent, parseHorizon, parseRate, parseSaving, project,
-  scenarioLabels, scenarios, settingsBody, settingsCycles, settingsHorizon, sameCycles, settingsModel, showCyclePercent, sortCycles, visibleProjection,
-  type Cycle, type CycleDraft, type CycleKind, type CycleRegime, type CycleSpan, type ForecastBasis, type ForecastModel, type ForecastSettings, type Projection, type Scenario,
+  draftsFromOverrides, forecastChartData, forecastModelLabels, forecastModels, formatForecastUnits, horizonEnd, horizonMax, horizonMin, monteCarloPatch, newCycleDraft, parseCycleDrafts, parseCyclePercent, parseHorizon, parseMcDrafts, parseRate, parseSaving, project,
+  sameOverrides, scenarioLabels, scenarios, settingsBody, settingsCycles, settingsHorizon, sameCycles, settingsModel, settingsMonteCarlo, showCyclePercent, sortCycles, visibleProjection,
+  type Cycle, type CycleDraft, type CycleKind, type CycleRegime, type CycleSpan, type ForecastBasis, type ForecastModel, type ForecastSettings, type McOverrideDraft, type Projection, type Scenario,
 } from "../lib/forecast";
+import { mcParams, type McParams } from "../lib/monte-carlo-input";
 import { axisEuro, dateLabel } from "../lib/performance";
 import { euro } from "../lib/transactions";
 import { ChartShell } from "./chart-shell";
+import { McParameters, McSection, useEstimates } from "./forecast-monte-carlo";
 import { usePortfolioUpdates } from "./portfolio-updates";
 import { PageSize } from "./table-controls";
 
@@ -21,12 +23,13 @@ const periodKey = "holdings:forecast-period";
 /** Settings are shown with a decimal comma. */
 const show = (value: string) => value.replace(".", ",");
 /** `cycles` null: the untouched default schedule, which follows today's date. The first edit turns it into a list of absolute months. */
-type Drafts = { scenario: Scenario; rates: Record<Scenario, string>; savings: Record<number, string>; horizon: string; model: ForecastModel; cycles: CycleDraft[] | null };
+type Drafts = { scenario: Scenario; rates: Record<Scenario, string>; savings: Record<number, string>; horizon: string; model: ForecastModel; cycles: CycleDraft[] | null; mc: Record<number, McOverrideDraft> };
 let draftKey = 0;
 const nextKey = () => ++draftKey;
 const fromSettings = (settings: ForecastSettings): Drafts => ({
   model: settingsModel(settings),
   cycles: settingsCycles(settings)?.map(cycle => draftFromCycle(cycle, nextKey())) ?? null,
+  mc: draftsFromOverrides(settingsMonteCarlo(settings)),
   scenario: settings.scenario,
   rates: Object.fromEntries(scenarios.map(s => [s, show(settings.rates[s] ?? defaultRates[s])])) as Record<Scenario, string>,
   savings: Object.fromEntries(settings.savings.map(s => [s.instrumentId, show(s.amount)])),
@@ -301,8 +304,8 @@ export function Forecast({ id }: { id: string }) {
       setBasis(next); setBasisError("");
       // A removed item's saving must not come back if the same instrument id is added again.
       const present = new Set(next.items.map(item => item.instrumentId));
-      setDrafts(current => current && { ...current, savings: Object.fromEntries(Object.entries(current.savings).filter(([key]) => present.has(Number(key)))) });
-      setSaved(current => current && { ...current, savings: current.savings.filter(item => present.has(item.instrumentId)) });
+      setDrafts(current => current && { ...current, savings: Object.fromEntries(Object.entries(current.savings).filter(([key]) => present.has(Number(key)))), mc: Object.fromEntries(Object.entries(current.mc).filter(([key]) => present.has(Number(key)))) });
+      setSaved(current => current && { ...current, savings: current.savings.filter(item => present.has(item.instrumentId)), monteCarlo: settingsMonteCarlo(current).filter(item => present.has(item.instrumentId)) });
     }).catch((e: Error) => { if (version === basisVersion.current) setBasisError(e.message); });
     return () => { basisVersion.current++; };
   }, [id, revision, basisRefresh, dividendSyncs]);
@@ -336,9 +339,17 @@ export function Forecast({ id }: { id: string }) {
   // The events the chart and the projection use: valid ones that overlap nothing, so a half-typed field never blanks the forecast.
   const activeCycles = useMemo(() => sortCycles(cycleResult.cycles.filter((cycle, i): cycle is Cycle => cycle !== null && !cycleResult.errors[i].overlap)), [cycleResult]);
   const cyclesKey = useMemo(() => JSON.stringify(model === "ADVANCED" ? activeCycles : []), [model, activeCycles]);
-  const invalid = Object.values(savingErrors).some(Boolean) || Object.values(rateErrors).some(Boolean) || !!horizonError || cyclesInvalid;
+  // Monte Carlo overrides: like the events, errors only block saving while that model is selected; otherwise the stored overrides are left alone.
+  const mcResult = useMemo(() => parseMcDrafts(drafts?.mc ?? {}, instrumentIds), [drafts?.mc, instrumentIds]);
+  const mcInvalid = model === "MONTE_CARLO" && !mcResult.valid;
+  const savedMc = useMemo(() => saved ? settingsMonteCarlo(saved) : [], [saved]);
+  const mcField = useMemo(() => mcResult.valid ? monteCarloPatch(mcResult.overrides, savedMc) : undefined, [mcResult, savedMc]);
+  // Monte Carlo ignores the scenario rates and disables their fields: an invalid rate draft is kept for Simple and Advanced, but while Monte Carlo is selected it neither blocks Save nor is sent (the saved rate goes instead).
+  const ratesActive = model !== "MONTE_CARLO";
+  const sentRates = useMemo(() => drafts ? Object.fromEntries(scenarios.map(s => [s, ratesActive || !rateErrors[s] ? drafts.rates[s] : show(saved?.rates[s] ?? defaultRates[s])])) as Record<Scenario, string> : null, [drafts, ratesActive, rateErrors, saved]);
+  const invalid = Object.values(savingErrors).some(Boolean) || (ratesActive && Object.values(rateErrors).some(Boolean)) || !!horizonError || cyclesInvalid || mcInvalid;
   // No body for an invalid length or event list: nothing is built or sent until the fields are valid.
-  const body = useMemo(() => drafts && horizonYears !== null && !cyclesInvalid ? settingsBody(drafts.scenario, drafts.rates, effectiveSavings, instrumentIds, horizonYears, drafts.model, cyclesField) : null, [drafts, effectiveSavings, instrumentIds, horizonYears, cyclesInvalid, cyclesField]);
+  const body = useMemo(() => drafts && horizonYears !== null && !cyclesInvalid ? settingsBody(drafts.scenario, sentRates ?? drafts.rates, effectiveSavings, instrumentIds, horizonYears, drafts.model, cyclesField, mcField) : null, [drafts, sentRates, effectiveSavings, instrumentIds, horizonYears, cyclesInvalid, cyclesField, mcField]);
   const savedBody = useMemo(() => saved ? settingsBody(saved.scenario, saved.rates, Object.fromEntries(saved.savings.map(s => [s.instrumentId, s.amount])), instrumentIds, settingsHorizon(saved), settingsModel(saved)) : null, [saved, instrumentIds]);
   // An invalid length is never sent, so it counts as a change by itself (the saved value is always valid).
   const dirty = !!drafts && !!savedBody && (!body || JSON.stringify(body) !== JSON.stringify(savedBody));
@@ -347,11 +358,19 @@ export function Forecast({ id }: { id: string }) {
   // The live savings do not depend on whether the length or the event list is valid: an invalid event must never drop another ticker's saving from the chart.
   const savingsKey = useMemo(() => JSON.stringify(drafts ? settingsBody(drafts.scenario, drafts.rates, effectiveSavings, instrumentIds).savings : []), [drafts?.scenario, drafts?.rates, effectiveSavings, instrumentIds]);
   const liveProjection = useMemo(() => {
-    if (!basis || rate === null || horizonYears === null) return null;
+    // The Monte Carlo model has its own simulation: the scenario's rate does not apply, so nothing is projected here.
+    if (!basis || rate === null || horizonYears === null || model === "MONTE_CARLO") return null;
     const savings = Object.fromEntries((JSON.parse(savingsKey) as { instrumentId: number; amount: string }[]).map(s => [s.instrumentId, s.amount]));
     return project({ start: basis.asOf, items: basis.items, rate, savings, invested: basis.invested, dividendsReceived: basis.dividendsReceived, horizonYears, cycles: JSON.parse(cyclesKey) as Cycle[] });
-  }, [basis, rate, savingsKey, horizonYears, cyclesKey]);
+  }, [basis, rate, savingsKey, horizonYears, cyclesKey, model === "MONTE_CARLO"]);
   const projection = liveProjection;
+  // Monte Carlo: the estimates (loaded once the model is selected), the tickers in the projection and the parameters in force for each.
+  const estimates = useEstimates(id, model === "MONTE_CARLO" && !!basis, instrumentIds.join(","), basis?.asOf ?? "");
+  const liveSavings = useMemo(() => Object.fromEntries((JSON.parse(savingsKey) as { instrumentId: number; amount: string }[]).map(s => [s.instrumentId, s.amount])) as Record<number, string>, [savingsKey]);
+  // Every item of the basis has a parameter row and is validated, whether or not it is simulated right now (an unheld ticker without a saving is not).
+  const mcParamsById = useMemo(() => Object.fromEntries((basis?.items ?? []).map(item => [item.instrumentId, mcParams(estimates.byId[item.instrumentId], drafts?.mc[item.instrumentId])])) as Record<number, McParams>, [basis, estimates.byId, drafts?.mc]);
+  const changeMc = (itemId: number, patch: Partial<McOverrideDraft>) => edit(d => ({ ...d, mc: { ...d.mc, [itemId]: { ...(d.mc[itemId] ?? { expectedReturn: null, volatility: null }), ...patch } } }));
+  const resetMc = (itemId: number) => edit(d => ({ ...d, mc: Object.fromEntries(Object.entries(d.mc).filter(([key]) => Number(key) !== itemId)) }));
   // One owner for the legend toggles: the chart, the tiles and the table all read them. Ids of items that left the projection are ignored by visibleProjection.
   const [hiddenTickers, setHiddenTickers] = useState<number[]>([]);
   useEffect(() => { setHiddenTickers(current => current.length ? [] : current); }, [id]);
@@ -365,6 +384,7 @@ export function Forecast({ id }: { id: string }) {
     if (!body || invalid || saveInFlight.current) return;
     saveInFlight.current = true;
     const sentCycles = cycleDrafts;
+    const sentMc = drafts?.mc ?? {};
     setSaving(true);
     setSaveState({ status: "saving", message: "" });
     try {
@@ -376,6 +396,12 @@ export function Forecast({ id }: { id: string }) {
         const returned = settingsCycles(next);
         const stale = sentCycles === null ? returned !== null : returned === null || !sameCycles(cycleResult.cycles as Cycle[], returned);
         if (stale) setDrafts(current => current && current.cycles === sentCycles ? { ...current, cycles: returned?.map(cycle => draftFromCycle(cycle, nextKey())) ?? null } : current);
+      }
+      // Likewise for the Monte Carlo overrides: a PUT without them leaves the stored list alone, so a returned list that differs from what the drafts show was saved elsewhere.
+      // Take it over unless the overrides were edited meanwhile.
+      if (body.monteCarlo === undefined && mcResult.valid) {
+        const returned = settingsMonteCarlo(next);
+        if (!sameOverrides(returned, mcResult.overrides)) setDrafts(current => current && JSON.stringify(current.mc) === JSON.stringify(sentMc) ? { ...current, mc: draftsFromOverrides(returned) } : current);
       }
       setSaveState({ status: "saved", message: "Saved." });
     } catch (e) {
@@ -404,15 +430,16 @@ export function Forecast({ id }: { id: string }) {
             <div className="forecast-model-options" role="radiogroup" aria-label="Forecast model">
               {forecastModels.map(value => <label key={value} className="forecast-radio"><input type="radio" name={`forecast-model-${id}`} value={value} data-testid={`forecast-model-${value}`} checked={drafts.model === value} onChange={() => edit(d => ({ ...d, model: value }))} />{forecastModelLabels[value]}</label>)}
             </div>
-            <small className="muted" data-testid="forecast-model-note">{drafts.model === "SIMPLE" ? "The scenario's growth applies every month." : "Adds bear and bull markets on top of the scenario."}</small>
+            <small className="muted" data-testid="forecast-model-note">{drafts.model === "SIMPLE" ? "The scenario's growth applies every month." : drafts.model === "ADVANCED" ? "Adds bear and bull markets on top of the scenario." : "Simulates thousands of random paths per ticker and shows the spread of outcomes instead of one line."}</small>
           </fieldset>
-          <fieldset className="forecast-scenarios" data-testid="forecast-scenarios">
+          <fieldset className="forecast-scenarios" data-testid="forecast-scenarios" disabled={model === "MONTE_CARLO"}>
             <legend>Scenario · growth p.a.</legend>
+            {model === "MONTE_CARLO" && <p className="muted forecast-scenarios-note" data-testid="forecast-scenarios-note">Not used by Monte Carlo: each ticker has its own return and volatility below.</p>}
             {scenarios.map(s => <div key={s} className="forecast-scenario">
               <label className="forecast-radio"><input type="radio" name={`forecast-scenario-${id}`} value={s} data-testid={`forecast-scenario-${s}`} checked={drafts.scenario === s} onChange={() => edit(d => ({ ...d, scenario: s }))} />{scenarioLabels[s]}</label>
               <label className="forecast-rate"><span className="sr-only">{scenarioLabels[s]} growth rate in percent per year</span>
-                <input inputMode="decimal" autoComplete="off" data-testid={`forecast-rate-${s}`} value={drafts.rates[s]} aria-invalid={!!rateErrors[s]} aria-describedby={rateErrors[s] ? `forecast-rate-error-${s}` : undefined} onChange={event => edit(d => ({ ...d, rates: { ...d.rates, [s]: event.target.value } }))} /> %</label>
-              {rateErrors[s] && <small className="field-error" id={`forecast-rate-error-${s}`} role="alert">{rateErrors[s]}</small>}
+                <input inputMode="decimal" autoComplete="off" data-testid={`forecast-rate-${s}`} value={drafts.rates[s]} aria-invalid={ratesActive && !!rateErrors[s]} aria-describedby={ratesActive && rateErrors[s] ? `forecast-rate-error-${s}` : undefined} onChange={event => edit(d => ({ ...d, rates: { ...d.rates, [s]: event.target.value } }))} /> %</label>
+              {ratesActive && rateErrors[s] && <small className="field-error" id={`forecast-rate-error-${s}`} role="alert">{rateErrors[s]}</small>}
             </div>)}
           </fieldset>
           <fieldset className="forecast-horizon" data-testid="forecast-horizon-group">
@@ -443,14 +470,18 @@ export function Forecast({ id }: { id: string }) {
         </div>
         {model === "ADVANCED" && <CycleEditor shown={shownCycles} edited={cycleDrafts !== null} result={cycleResult} start={basis.asOf} windowMonths={horizonYears === null ? null : 12 * horizonYears}
           onChange={next => edit(d => ({ ...d, cycles: next }))} canRevert={savedCycles === null} />}
+        {model === "MONTE_CARLO" && <McParameters items={basis.items} drafts={drafts.mc} result={mcResult} estimates={estimates} onChange={changeMc} onReset={resetMc} />}
         <div className="forecast-save">
           <button type="button" className="primary" data-testid="forecast-save" disabled={!dirty || invalid || saving} onClick={() => void save()}>{saving ? "Saving…" : "Save"}</button>
           <span className="forecast-save-state" role="status" data-testid="forecast-save-state" data-state={saveState.status === "idle" && dirty ? "unsaved" : saveState.status}>
             {saveState.status === "error" ? <span className="field-error">{saveState.message}</span> : saveState.status === "saved" && !dirty ? "Saved." : dirty ? (invalid ? "Fix the highlighted fields to save." : "Unsaved changes") : ""}
           </span>
         </div>
-        {projection?.excluded.map(item => <p key={item.instrumentId} className="hint forecast-notice" role="status" data-testid="forecast-excluded">No price for {item.ticker}: excluded</p>)}
-        {!projection ? <>
+        {(model === "MONTE_CARLO" ? basis.items.filter(item => Number(item.units) > 0 && !(Number(item.priceEur) > 0)) : projection?.excluded ?? []).map(item => <p key={item.instrumentId} className="hint forecast-notice" role="status" data-testid="forecast-excluded">No price for {item.ticker}: excluded</p>)}
+        {model === "MONTE_CARLO" ? (horizonYears === null
+          ? <p className="field-error" role="alert" data-testid="forecast-horizon-message">Enter a valid forecast length ({horizonMin} to {horizonMax} years) to see the projection.</p>
+          : <McSection basis={basis} savings={liveSavings} horizonYears={horizonYears} params={mcParamsById} hidden={hiddenTickers} onToggle={toggleTicker} />)
+        : !projection ? <>
           {rate === null && <p className="field-error" role="alert">Enter a valid rate for {scenarioLabels[drafts.scenario]} to see the projection.</p>}
           {horizonYears === null && <p className="field-error" role="alert" data-testid="forecast-horizon-message">Enter a valid forecast length ({horizonMin} to {horizonMax} years) to see the projection.</p>}
         </>

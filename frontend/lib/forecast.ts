@@ -29,9 +29,9 @@ export type ForecastItem = {
   invested: string; dividendsReceived: string;
 };
 export type ForecastBasis = { asOf: string; invested: string; dividendsReceived: string; dividendsIncomplete: boolean; items: ForecastItem[] };
-export const forecastModels = ["SIMPLE", "ADVANCED"] as const;
+export const forecastModels = ["SIMPLE", "ADVANCED", "MONTE_CARLO"] as const;
 export type ForecastModel = typeof forecastModels[number];
-export const forecastModelLabels: Record<ForecastModel, string> = { SIMPLE: "Simple", ADVANCED: "Advanced" };
+export const forecastModelLabels: Record<ForecastModel, string> = { SIMPLE: "Simple", ADVANCED: "Advanced", MONTE_CARLO: "Monte Carlo" };
 export const defaultForecastModel: ForecastModel = "SIMPLE";
 export type CycleKind = "BEAR" | "BULL";
 export const cycleKindLabels: Record<CycleKind, string> = { BEAR: "Bear market", BULL: "Bull market" };
@@ -46,9 +46,26 @@ export const bearPercentMax = 99.99;
 export const bullPercentMax = 100;
 
 /** The settings as the server returns them. `cycles` is null while the user never saved a list (the defaults then follow today's date). */
-export type ForecastSettings = { scenario: Scenario; rates: Record<Scenario, string>; savings: { instrumentId: number; amount: string }[]; horizonYears: number; model: ForecastModel; cycles: Cycle[] | null };
-/** The PUT body. `cycles`: absent keeps the stored list, null resets to the defaults, an array replaces it. */
-export type ForecastSettingsBody = Omit<ForecastSettings, "cycles"> & { cycles?: Cycle[] | null };
+export type ForecastSettings = { scenario: Scenario; rates: Record<Scenario, string>; savings: { instrumentId: number; amount: string }[]; horizonYears: number; model: ForecastModel; cycles: Cycle[] | null; monteCarlo?: McOverride[] };
+/** The PUT body. `cycles`: absent keeps the stored list, null resets to the defaults, an array replaces it. `monteCarlo`: absent keeps the stored overrides, an array replaces them. */
+export type ForecastSettingsBody = Omit<ForecastSettings, "cycles" | "monteCarlo"> & { cycles?: Cycle[] | null; monteCarlo?: McOverride[] };
+
+/** A per-ticker override of the Monte Carlo estimate, percent p.a. as 2-decimal strings; null follows the estimate. */
+export type McOverride = { instrumentId: number; expectedReturn: string | null; volatility: string | null };
+export const mcReturnMinPercent = -20;
+export const mcReturnMaxPercent = 30;
+export const mcVolatilityMinPercent = 1;
+export const mcVolatilityMaxPercent = 100;
+export const mcOverrideMax = 100;
+/** Estimates the backend could not make fall back to these (percent p.a.), the same numbers as its estimator. */
+export const mcFallbackReturn = "7.00";
+export const mcFallbackVolatility = "18.00";
+export type McWarning = "TOO_LITTLE_HISTORY" | "NO_HISTORY" | "FX_UNAVAILABLE" | "YAHOO_FAILED";
+export type McEstimate = {
+  instrumentId: number; expectedReturn: string; volatility: string; rawReturn: string | null;
+  months: number; from: string | null; to: string | null; source: "HISTORY" | "FALLBACK"; warning: McWarning | null;
+};
+export type McEstimates = { asOf: string; items: McEstimate[] };
 
 export type Parsed = { value: string | null; error: string | null };
 
@@ -73,6 +90,72 @@ export function parseRate(raw: string): Parsed {
   if (d.lt(rateMin) || d.gt(rateMax)) return { value: null, error: "Enter a rate from -50 to 50." };
   return { value: d.toFixed(2), error: null };
 }
+
+/** An expected return in percent p.a.: -20 to 30 with up to 2 decimals. Empty is an error (use Reset to follow the estimate). */
+export function parseMcReturn(raw: string): Parsed {
+  const text = normalize(raw).replace(/^[−–]/, "-");
+  const error = "Enter a return from -20 to 30 (up to 2 decimals).";
+  if (!/^[+-]?\d+(?:\.\d{1,2})?$/.test(text)) return { value: null, error };
+  const d = new Decimal(text);
+  if (d.lt(mcReturnMinPercent) || d.gt(mcReturnMaxPercent)) return { value: null, error };
+  return { value: d.toFixed(2), error: null };
+}
+
+/** A volatility in percent p.a.: 1 to 100 with up to 2 decimals. */
+export function parseMcVolatility(raw: string): Parsed {
+  const text = normalize(raw);
+  const error = "Enter a volatility from 1 to 100 (up to 2 decimals).";
+  if (!/^\+?\d+(?:\.\d{1,2})?$/.test(text)) return { value: null, error };
+  const d = new Decimal(text);
+  if (d.lt(mcVolatilityMinPercent) || d.gt(mcVolatilityMaxPercent)) return { value: null, error };
+  return { value: d.toFixed(2), error: null };
+}
+
+/** The text of an override as the user edits it: a number with decimal comma, or null while it follows the estimate. */
+export type McOverrideDraft = { expectedReturn: string | null; volatility: string | null };
+export type McDraftErrors = { expectedReturn: string | null; volatility: string | null };
+export type McDraftsResult = {
+  /** Valid overrides for every instrument with at least one value, ascending by id. An invalid field counts as following the estimate here; `valid` says whether to save. */
+  overrides: McOverride[];
+  errors: Record<number, McDraftErrors>;
+  /** A list-level problem (too many overrides; only reachable when the portfolio item limit is raised above the server's 100). */
+  countError: string | null;
+  valid: boolean;
+};
+export function parseMcDrafts(drafts: Record<number, McOverrideDraft>, instrumentIds: readonly number[]): McDraftsResult {
+  const overrides: McOverride[] = [], errors: Record<number, McDraftErrors> = {};
+  let valid = true;
+  for (const id of [...instrumentIds].sort((a, b) => a - b)) {
+    const draft = drafts[id];
+    if (!draft) continue;
+    const ret = draft.expectedReturn === null ? null : parseMcReturn(draft.expectedReturn);
+    const vol = draft.volatility === null ? null : parseMcVolatility(draft.volatility);
+    errors[id] = { expectedReturn: ret?.error ?? null, volatility: vol?.error ?? null };
+    if (errors[id].expectedReturn || errors[id].volatility) valid = false;
+    if (ret?.value || vol?.value) overrides.push({ instrumentId: id, expectedReturn: ret?.value ?? null, volatility: vol?.value ?? null });
+  }
+  const countError = overrides.length > mcOverrideMax ? `At most ${mcOverrideMax} tickers can have edited values.` : null;
+  return { overrides, errors, countError, valid: valid && !countError };
+}
+
+export const sameOverrides = (a: readonly McOverride[], b: readonly McOverride[]) => JSON.stringify(normalizeOverrides(a)) === JSON.stringify(normalizeOverrides(b));
+const normalizeOverrides = (list: readonly McOverride[]) => list.filter(item => item.expectedReturn !== null || item.volatility !== null).map(({ instrumentId, expectedReturn, volatility }) => ({ instrumentId, expectedReturn, volatility })).sort((a, b) => a.instrumentId - b.instrumentId);
+/** What to put in the PUT body for the overrides: undefined (leave the key out) while they equal the server's, otherwise the whole list. */
+export const monteCarloPatch = (draft: readonly McOverride[], saved: readonly McOverride[]): McOverride[] | undefined => sameOverrides(draft, saved) ? undefined : normalizeOverrides(draft);
+/** The saved overrides of a settings response, or [] (none, or an older server). Malformed entries are skipped. */
+export function settingsMonteCarlo(settings: { monteCarlo?: unknown }): McOverride[] {
+  if (!Array.isArray(settings.monteCarlo)) return [];
+  const out: McOverride[] = [];
+  for (const item of settings.monteCarlo as Partial<McOverride>[]) {
+    if (typeof item?.instrumentId !== "number") continue;
+    const expectedReturn = typeof item.expectedReturn === "string" ? item.expectedReturn : null, volatility = typeof item.volatility === "string" ? item.volatility : null;
+    if (expectedReturn !== null || volatility !== null) out.push({ instrumentId: item.instrumentId, expectedReturn, volatility });
+  }
+  return normalizeOverrides(out);
+}
+/** The drafts (text) of saved overrides. */
+export const draftsFromOverrides = (overrides: readonly McOverride[]): Record<number, McOverrideDraft> =>
+  Object.fromEntries(overrides.map(item => [item.instrumentId, { expectedReturn: item.expectedReturn === null ? null : item.expectedReturn.replace(".", ","), volatility: item.volatility === null ? null : item.volatility.replace(".", ",") }]));
 
 /** The forecast length in years: trimmed digits only (1 or 2 of them, so `05` reads as 5), then 5 to 60. No sign, decimals, exponent or separators. */
 export function parseHorizon(raw: string): { value: number | null; error: string | null } {
@@ -306,7 +389,7 @@ export function forecastChartData(projection: Projection) {
 }
 
 /** Builds the PUT body: empty and zero savings are omitted, savings of unknown instruments are dropped. `cycles` undefined leaves the key out (keep the stored list), null resets to the defaults, an array replaces the list (sorted by start). */
-export function settingsBody(scenario: Scenario, rates: Record<Scenario, string>, savings: Record<number, string>, instrumentIds: number[], horizonYears: number = defaultHorizonYears, model: ForecastModel = defaultForecastModel, cycles?: readonly Cycle[] | null): ForecastSettingsBody {
+export function settingsBody(scenario: Scenario, rates: Record<Scenario, string>, savings: Record<number, string>, instrumentIds: number[], horizonYears: number = defaultHorizonYears, model: ForecastModel = defaultForecastModel, cycles?: readonly Cycle[] | null, monteCarlo?: readonly McOverride[]): ForecastSettingsBody {
   const out: ForecastSettings["savings"] = [];
   for (const id of instrumentIds) {
     const parsed = parseSaving(savings[id] ?? "");
@@ -316,6 +399,7 @@ export function settingsBody(scenario: Scenario, rates: Record<Scenario, string>
   for (const s of scenarios) normalized[s] = parseRate(rates[s]).value ?? rates[s];
   const body: ForecastSettingsBody = { scenario, rates: normalized, savings: out, horizonYears, model };
   if (cycles !== undefined) body.cycles = cycles === null ? null : sortCycles(cycles);
+  if (monteCarlo !== undefined) body.monteCarlo = normalizeOverrides(monteCarlo);
   return body;
 }
 
@@ -483,8 +567,8 @@ export function cyclesPatch(draft: readonly Cycle[] | null, saved: readonly Cycl
   return sortCycles(draft);
 }
 
-/** The saved model of a settings response; anything but ADVANCED (also an older server's missing field) is SIMPLE. */
-export const settingsModel = (settings: { model?: unknown }): ForecastModel => settings.model === "ADVANCED" ? "ADVANCED" : "SIMPLE";
+/** The saved model of a settings response; anything but ADVANCED or MONTE_CARLO (also an older server's missing field) is SIMPLE. */
+export const settingsModel = (settings: { model?: unknown }): ForecastModel => settings.model === "ADVANCED" || settings.model === "MONTE_CARLO" ? settings.model : "SIMPLE";
 /** The saved events of a settings response, or null (never saved, or an older server). */
 export function settingsCycles(settings: { cycles?: unknown }): Cycle[] | null {
   const raw = settings.cycles;

@@ -56,7 +56,7 @@ func TestLegacyDatabaseMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version, err := provider.GetDBVersion(ctx); err != nil || version != 23 {
+	if version, err := provider.GetDBVersion(ctx); err != nil || version != 24 {
 		t.Fatalf("version=%d err=%v", version, err)
 	}
 	if applied, err := provider.Up(ctx); err != nil || len(applied) != 0 {
@@ -152,12 +152,13 @@ func TestForecastHorizonMigrationPreservesLegacySettings(t *testing.T) {
 		if _, err := provider.Up(ctx); err != nil {
 			t.Fatal(err)
 		}
-		checkVersion(23)
+		checkVersion(24)
 		got, err := s.ForecastSettings(ctx, "alice", p.ID)
 		horizon, model := 44, "SIMPLE"
 		want := ForecastSettings{
 			Scenario: "NORMAL", Rates: ForecastRates{Optimistic: "7.00", Realistic: "5.25", Normal: "1.75", Pessimistic: "-3.00"},
 			Savings: []ForecastSaving{{InstrumentID: 1, Amount: "123.45"}}, HorizonYears: &horizon, Model: &model,
+			MonteCarlo: []ForecastMonteCarloParam{},
 		}
 		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Fatalf("legacy settings after migration: %+v, want %+v: %v", got, want, err)
@@ -184,8 +185,17 @@ func TestForecastHorizonMigrationPreservesLegacySettings(t *testing.T) {
 }
 
 func TestForecastCyclesMigrationPreservesSavedSettings(t *testing.T) {
+	checkForecastUpgrade(t, 22)
+}
+
+func TestForecastMonteCarloMigrationPreservesAdvancedSettings(t *testing.T) {
+	checkForecastUpgrade(t, 23)
+}
+
+func checkForecastUpgrade(t *testing.T, version int64) {
+	t.Helper()
 	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "forecast-22.sqlite")
+	path := filepath.Join(t.TempDir(), "forecast.sqlite")
 	func() {
 		db, err := sql.Open("sqlite", path+"?_pragma=foreign_keys(1)")
 		if err != nil {
@@ -202,7 +212,7 @@ func TestForecastCyclesMigrationPreservesSavedSettings(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := provider.UpTo(ctx, 22); err != nil {
+		if _, err := provider.UpTo(ctx, version); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := legacy.UpsertGoogleUser(ctx, "alice", "alice@example.com", "", ""); err != nil {
@@ -224,6 +234,14 @@ func TestForecastCyclesMigrationPreservesSavedSettings(t *testing.T) {
 			VALUES (?,1,12345)`, p.ID); err != nil {
 			t.Fatal(err)
 		}
+		if version == 23 {
+			if _, err := db.ExecContext(ctx, `INSERT INTO forecast_model VALUES (?,'ADVANCED',1)`, p.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.ExecContext(ctx, `INSERT INTO forecast_cycles VALUES (?,'2027-01','BEAR',6,2312)`, p.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}()
 
 	store, err := Open(path)
@@ -240,6 +258,11 @@ func TestForecastCyclesMigrationPreservesSavedSettings(t *testing.T) {
 	want := ForecastSettings{
 		Scenario: "NORMAL", Rates: ForecastRates{Optimistic: "7.00", Realistic: "5.25", Normal: "1.75", Pessimistic: "-3.00"},
 		Savings: []ForecastSaving{{InstrumentID: 1, Amount: "123.45"}}, HorizonYears: &horizon, Model: &model,
+		MonteCarlo: []ForecastMonteCarloParam{},
+	}
+	if version == 23 {
+		model = "ADVANCED"
+		want.Cycles = []ForecastCycle{{Kind: "BEAR", Start: "2027-01", DurationMonths: 6, Percent: "23.12"}}
 	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("migrated settings: %+v, want %+v: %v", got, want, err)

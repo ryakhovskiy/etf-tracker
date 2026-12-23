@@ -151,9 +151,15 @@ test('a failed Monte Carlo rerun clears previous outcomes and Retry recovers', a
   await expect(bar).toHaveCount(0);
   await page.clock.runFor(1);
   await expect(bar).toHaveAttribute('aria-valuenow', '60');
+  const status = page.getByTestId('forecast-mc-status');
+  await expect(status).toHaveRole('status');
+  await expect(status).toHaveText('Simulating…');
+  expect(await status.evaluate(el => el.closest('[aria-busy="true"]') === null)).toBe(true);
+  expect(await bar.evaluate(el => el.closest('[aria-busy="true"]') === null)).toBe(true);
   for (const selector of ['.chart-plot', '.forecast-tiles', '.forecast-table-scroll']) {
     const previous = page.getByTestId('forecast-mc').locator(selector);
     await expect(previous).toBeVisible();
+    expect(await previous.evaluate(el => el.closest('[aria-busy="true"]') !== null)).toBe(true);
     await expect(previous).toHaveCSS('opacity', '0.6');
   }
   await page.getByTestId('forecast-horizon').fill('5');
@@ -163,13 +169,34 @@ test('a failed Monte Carlo rerun clears previous outcomes and Retry recovers', a
   await expect(page.getByTestId('forecast-mc-error')).toContainText('Test failure');
   await page.clock.runFor(1);
   await expect(bar).toHaveCount(0);
-  await page.clock.resume();
   for (const part of ['chart', 'tiles', 'table']) await expect(page.getByTestId('forecast-mc-' + part)).toHaveCount(0);
+  // Hold the real retry until the bar appears, then finish at the same clock instant.
+  await page.evaluate(() => {
+    const RealWorker = window.Worker;
+    window.Worker = class extends RealWorker {
+      postMessage(message, ...rest) {
+        if (!message?.input?.tickers) return super.postMessage(message, ...rest);
+        window.Worker = RealWorker;
+        window.startRetry = () => super.postMessage(message, ...rest);
+      }
+    };
+  });
   await page.getByTestId('forecast-mc-retry').click();
-  await expect(page.getByTestId('forecast-mc-status')).toHaveAttribute('data-state', 'ready');
+  await expect(status).toHaveAttribute('data-state', 'running');
+  await page.clock.runFor(200);
+  await page.clock.runFor(300);
+  await expect(bar).toBeVisible();
+  await page.evaluate(() => window.startRetry());
+  await expect(status).toHaveAttribute('data-state', 'ready');
+  await expect(bar).toHaveAttribute('aria-valuenow', '100');
+  await page.clock.runFor(399);
+  await expect(bar).toBeVisible();
+  await page.clock.runFor(1);
+  await expect(bar).toHaveCount(0);
+  await page.clock.resume();
   await expect(page.getByTestId('forecast-mc-tile-2031')).toBeVisible();
   await expect(page.getByTestId('forecast-mc-error')).toHaveCount(0);
-  await expect(bar).toHaveCount(0);
+  await expect(page.getByTestId('forecast-mc-results')).toHaveAttribute('aria-busy', 'false');
   await expect(page.getByTestId('forecast-mc-tiles')).toHaveCSS('opacity', '1');
   expect(unexpected).toEqual([]);
 });
@@ -242,7 +269,10 @@ for (const theme of themes) {
     await expect(bar).toHaveAccessibleName('Simulation progress');
     await expect(bar).toHaveAttribute('aria-valuemin', '0');
     await expect(bar).toHaveAttribute('aria-valuemax', '100');
-    await expect(page.getByTestId('forecast-mc')).toHaveAttribute('aria-busy', 'true');
+    const status = page.getByTestId('forecast-mc-status');
+    await expect(status).toHaveRole('status');
+    await expect(status).toHaveAttribute('data-state', 'running');
+    expect(await status.evaluate(el => el.closest('[aria-busy="true"]') === null)).toBe(true);
     await expect(page.getByTestId('forecast-mc-chart')).toHaveCount(0);
     const fill = bar.locator('.forecast-mc-progress-fill');
     await expect(fill).toHaveCSS('animation-name', 'none');

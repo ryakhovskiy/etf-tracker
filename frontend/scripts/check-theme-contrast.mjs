@@ -66,6 +66,12 @@ export function forecastTint(css = readFileSync(FORECAST_CSS, "utf8")) {
   return m ? Number(m[1]) / 100 : null;
 }
 
+/** The shares of the median colour in the Monte Carlo fan's outer (P10-P90) and inner (P25-P75) bands, read from forecast.css (`--fan-outer: 24%`), as fractions. */
+export function fanShares(css = readFileSync(FORECAST_CSS, "utf8")) {
+  const outer = /--fan-outer:\s*([\d.]+)%/.exec(css), inner = /--fan-inner:\s*([\d.]+)%/.exec(css);
+  return outer && inner ? { outer: Number(outer[1]) / 100, inner: Number(inner[1]) / 100 } : null;
+}
+
 /** Checks every theme in tokens.css (or the given CSS text). Pure: returns the result, prints nothing. */
 export function checkThemeContrast(css = readFileSync(TOKENS, "utf8"), forecastCss = readFileSync(FORECAST_CSS, "utf8")) {
   const themes = parseThemes(css);
@@ -102,6 +108,19 @@ export function checkThemeContrast(css = readFileSync(TOKENS, "utf8"), forecastC
         const r = ratio(vars[fg], bg);
         if (r < 4.5) failures.push(`FAIL ${name}: ${fg} on --series-${n} at ${tint * 100}% over ${base} = ${r.toFixed(2)} (< 4.5) [${why}]`);
       }
+    }
+  }
+  // Monte Carlo fan: the median and paid-in lines are drawn on a --surface halo (they share a colour with the bands), so their contrast is the one against --surface (rules above).
+  // The bands themselves must tell apart from the surface and from each other once composited: outer band over the surface, inner band over the outer one.
+  const shares = fanShares(forecastCss);
+  if (!shares) failures.push("MISSING forecast.css: --fan-outer or --fan-inner");
+  else for (const [name, vars] of Object.entries(themes)) {
+    const surface = vars["--surface"], median = vars["--fan-median"];
+    if (!surface || !median) continue;
+    const outer = blend(median, surface, shares.outer), inner = blend(median, outer, shares.inner);
+    for (const [a, b, min, why] of [[outer, surface, 1.3, "outer fan band (P10-P90) over the surface"], [inner, outer, 1.5, "inner fan band (P25-P75) over the outer band"]]) {
+      const r = ratio(a, b);
+      if (r < min) failures.push(`FAIL ${name}: ${why} = ${r.toFixed(2)} (< ${min}) [bands must tell apart]`);
     }
   }
   return { themeCount: Object.keys(themes).length, themes: Object.keys(themes), failures };

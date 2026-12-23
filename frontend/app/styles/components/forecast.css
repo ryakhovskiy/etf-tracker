@@ -91,7 +91,8 @@ html[data-theme^="tech-"] .forecast-saving label i { border-radius: 2px; }
 .forecast-cycle-area { pointer-events: none; }
 
 /* Monte Carlo model: parameter cards, the fan chart key, toolbar. Colours come from tokens (--fan-median, --fan-paid, status tokens). */
-.forecast-scenarios:disabled { opacity: 0.6; }
+/* Only the disabled controls are dimmed; the explanatory note keeps full contrast. */
+.forecast-scenarios:disabled .forecast-scenario { opacity: 0.6; }
 .forecast-scenarios-note { margin: 0 0 8px; font-size: 13px; }
 .forecast-mc-params { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .forecast-mc-help { margin: 0; font-size: 13px; }
@@ -111,7 +112,8 @@ html[data-theme^="tech-"] .forecast-mc-head i { border-radius: 2px; }
 .forecast-mc-field input { min-height: 40px; width: 100%; min-width: 0; text-align: right; color: var(--text); }
 .forecast-mc-reset { grid-column: 1 / -1; justify-self: start; min-height: 36px; }
 
-.forecast-mc { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
+/* --fan-outer and --fan-inner: the share of the median colour in the P10-P90 and P25-P75 bands. scripts/check-theme-contrast.mjs reads them and checks the composites, so change them there too. */
+.forecast-mc { --fan-outer: 24%; --fan-inner: 42%; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
 .forecast-mc-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 20px; }
 .forecast-mc-toolbar > * { min-width: 0; }
 .forecast-mc-show, .forecast-mc-target { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin: 0; max-width: 100%; font-size: 12px; color: var(--text-muted); }
@@ -125,8 +127,10 @@ html[data-theme^="tech-"] .forecast-mc-head i { border-radius: 2px; }
 .forecast-mc-key { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
 .forecast-mc-key i { display: inline-block; width: 22px; height: 12px; margin-right: 6px; vertical-align: -1px; border-radius: 0; }
 .forecast-mc-key .is-median i { height: 0; border-top: 3px solid var(--fan-median); vertical-align: 3px; }
-.forecast-mc-key .is-band50 i { background: color-mix(in srgb, var(--fan-median) 42%, transparent); }
-.forecast-mc-key .is-band80 i { background: color-mix(in srgb, var(--fan-median) 24%, transparent); }
+.forecast-mc-key .is-band50 i { background: color-mix(in srgb, var(--fan-median) var(--fan-inner), transparent); }
+.forecast-mc-key .is-band80 i { background: color-mix(in srgb, var(--fan-median) var(--fan-outer), transparent); }
+.fan-band-outer .recharts-area-area { fill-opacity: var(--fan-outer); }
+.fan-band-inner .recharts-area-area { fill-opacity: var(--fan-inner); }
 .forecast-mc-key .is-paid i { height: 0; border-top: 2px dashed var(--fan-paid); vertical-align: 3px; }
 
 @media (max-width: 900px) { .forecast-settings { grid-template-columns: minmax(0, 1fr); } }

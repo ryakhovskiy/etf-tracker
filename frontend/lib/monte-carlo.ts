@@ -7,14 +7,6 @@
 export const mcPaths = 2000;
 export const mcSeed = 20260101;
 
-/** Fallback and bounds of the per-ticker parameters, percent p.a. (mirrors the backend estimator and its validation). */
-export const fallbackReturn = 7;
-export const fallbackVolatility = 18;
-export const mcReturnMin = -20;
-export const mcReturnMax = 30;
-export const mcVolatilityMin = 1;
-export const mcVolatilityMax = 100;
-
 /** The long-run cycle target: a complete bear + bull pair compounds to exactly this much p.a. */
 export const cycleTargetRate = 0.06;
 export const cycleRanges = {

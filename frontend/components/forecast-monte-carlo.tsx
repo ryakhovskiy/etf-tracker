@@ -20,41 +20,56 @@ const show = (value: string) => value.replace(".", ",");
 const dayTime = (date: string) => Date.parse(`${date}T00:00:00Z`);
 /** A simulated amount (a float) for display: rounded half-up to cents like every other figure. */
 const eur = (value: number) => euro(new Decimal(value).toFixed(2));
-/** `12 %`, `3,4 %`; `< 0,1 %` for a chance that is small but not zero. */
+/**
+ * `12 %`, `3,4 %`, `< 0,1 %` for a small but real chance, `> 99,9 %` for a near certainty. Rounded half-up on the decimal value;
+ * `100 %` only when every path qualifies, never as the rounding of 1990 out of 2000.
+ */
 export function formatChance(share: number): string {
-  if (share <= 0) return "0 %";
-  const percent = share * 100;
-  if (percent < 0.1) return "< 0,1 %";
-  return `${(percent < 10 ? percent.toFixed(1) : percent.toFixed(0)).replace(".", ",")} %`;
+  if (!(share > 0)) return "0 %";
+  if (share >= 1) return "100 %";
+  const percent = new Decimal(share).mul(100);
+  if (percent.lt("0.1")) return "< 0,1 %";
+  if (percent.gt("99.9")) return "> 99,9 %";
+  const digits = percent.lt(10) || percent.gte("99.5") ? 1 : 0;
+  return `${percent.toDecimalPlaces(digits, Decimal.ROUND_HALF_UP).toFixed(digits).replace(".", ",")} %`;
 }
 
 // ---- Estimates ----
 
 export type EstimatesState = { status: "idle" | "loading" | "ready" | "error"; byId: Record<number, McEstimate>; error: string };
 
-/** Loads the estimates once the Monte Carlo model is in use (the endpoint may fetch price history, so Simple and Advanced never call it), again when the set of tickers changes or on retry. */
-export function useEstimates(id: string, enabled: boolean, idsKey: string): EstimatesState & { retry: () => void } {
-  const [state, setState] = useState<EstimatesState & { forId: string; forKey: string }>({ status: "idle", byId: {}, error: "", forId: id, forKey: "" });
+/**
+ * Loads the estimates once the Monte Carlo model is in use (the endpoint may fetch price history, so Simple and Advanced never call it).
+ * A result belongs to one portfolio, one set of items and one calendar month (`asOf`): it is only exposed while all three match, never while a newer
+ * request is pending or after it failed, so the simulation can never use another set's estimates. A request is skipped only when its own result is ready.
+ */
+export function useEstimates(id: string, enabled: boolean, idsKey: string, asOf: string): EstimatesState & { retry: () => void } {
+  const key = `${id}|${idsKey}|${asOf.slice(0, 7)}`;
+  const [state, setState] = useState<EstimatesState & { key: string }>({ status: "idle", byId: {}, error: "", key: "" });
   const [attempt, setAttempt] = useState(0);
   const version = useRef(0);
-  const done = useRef("");
+  const current = useRef(state);
+  current.current = state;
+  const active = enabled && !!idsKey && !!asOf;
   useEffect(() => {
-    if (!enabled || !idsKey) return;
-    const marker = `${id}|${idsKey}|${attempt}`;
-    if (done.current === marker) return;
+    if (!active) return;
+    // This key's own result is already here: nothing to fetch.
+    if (current.current.key === key && current.current.status === "ready") return;
     const mine = ++version.current;
-    setState(current => ({ status: "loading", byId: current.forId === id ? current.byId : {}, error: "", forId: id, forKey: idsKey }));
+    setState({ status: "loading", byId: {}, error: "", key });
     api<McEstimates>(`/api/portfolios/${id}/forecast-estimates`).then(data => {
       if (mine !== version.current) return;
-      done.current = marker;
-      setState({ status: "ready", byId: Object.fromEntries(data.items.map(item => [item.instrumentId, item])), error: "", forId: id, forKey: idsKey });
+      setState({ status: "ready", byId: Object.fromEntries(data.items.map(item => [item.instrumentId, item])), error: "", key });
     }).catch((e: Error) => {
-      if (mine === version.current) setState(current => ({ ...current, status: "error", error: e.message }));
+      if (mine === version.current) setState({ status: "error", byId: {}, error: e.message, key });
     });
     return () => { version.current++; };
-  }, [id, enabled, idsKey, attempt]);
-  const own = state.forId === id;
-  return { status: own ? state.status : "idle", byId: own ? state.byId : {}, error: own ? state.error : "", retry: () => setAttempt(value => value + 1) };
+  }, [key, active, id, attempt]);
+  const retry = () => setAttempt(value => value + 1);
+  if (!active) return { status: "idle", byId: {}, error: "", retry };
+  // Before the effect has started the request for a new key, the state still belongs to the old one.
+  if (state.key !== key) return { status: "loading", byId: {}, error: "", retry };
+  return { status: state.status, byId: state.status === "ready" ? state.byId : {}, error: state.error, retry };
 }
 
 // ---- Parameters ----
@@ -94,6 +109,7 @@ export function McParameters({ items, drafts, result, estimates, onChange, onRes
     <p className="muted forecast-mc-help">Median return and volatility p.a., estimated from each ticker's monthly price history in EUR (the return is pulled toward 7 % when the history is short). Edit a value to override it; it applies at once and is saved with Save.</p>
     <p className="muted forecast-mc-help" data-testid="forecast-mc-cycles-note">Market cycles are random and shared by all tickers in a path: a gap of {cycleRanges.gapMonths[0]}–{cycleRanges.gapMonths[1]} months, a bear market of {cycleRanges.bearMonths[0]}–{cycleRanges.bearMonths[1]} months
       falling {cycleRanges.bearDecline[0] * 100}–{cycleRanges.bearDecline[1] * 100} %, then a bull market of {cycleRanges.bullMonths[0]}–{cycleRanges.bullMonths[1]} months that brings each pair to 6 % p.a. Every path starts in a random phase. These ranges are fixed.</p>
+    {result.countError && <small className="field-error" role="alert" data-testid="forecast-mc-count-error">{result.countError}</small>}
     {estimates.status === "loading" && <p className="hint" role="status" data-testid="forecast-mc-estimates-loading">Loading estimates… Until they arrive the simulation uses your edits or the fallback ({show("7.00")} % return, {show("18.00")} % volatility).</p>}
     {estimates.status === "error" && <p className="field-error" role="alert" data-testid="forecast-mc-estimates-error">Estimates could not be loaded: {estimates.error} The simulation uses your edits or the fallback. <button type="button" data-testid="forecast-mc-estimates-retry" onClick={estimates.retry}>Retry</button></p>}
     <ul className="forecast-mc-list" aria-label="Parameters per ticker">
@@ -148,7 +164,7 @@ function useSimulation(input: ReturnType<typeof mcInput>, key: string): SimState
     let job: ReturnType<typeof runSimulation> | null = null;
     const timer = setTimeout(() => {
       job = runSimulation(next);
-      job.promise.then(result => setState({ status: "ready", result, error: "" }), (e: Error) => setState(current => ({ ...current, status: "error", error: e.message })));
+      job.promise.then(result => setState({ status: "ready", result, error: "" }), (e: Error) => setState({ status: "error", result: null, error: e.message }));
     }, 200);
     return () => { clearTimeout(timer); job?.cancel(); };
   }, [key, attempt]);
@@ -200,9 +216,13 @@ function FanChart({ result, dates, selection, paid, start, allTickers, hidden, o
         <XAxis minTickGap={32} tickMargin={10} tick={{ fontSize: 12 }} dataKey="date" type="number" scale="time" domain={range} allowDataOverflow tickFormatter={value => chartTickLabel(value, range)} />
         <YAxis width="auto" tickFormatter={axisEuro} />
         <Tooltip active={dragging ? false : undefined} content={({ active, payload, label }) => active && payload?.length && Number(label) >= range[0] && Number(label) <= range[1] ? <FanTooltip bands={bands} paid={paid} dates={dates} k={Number(payload[0].payload.k)} /> : null} />
-        <Area dataKey="band1090" type="linear" stroke="none" fill="var(--fan-median)" fillOpacity={0.24} isAnimationActive={false} name="P10–P90" />
-        <Area dataKey="band2575" type="linear" stroke="none" fill="var(--fan-median)" fillOpacity={0.42} isAnimationActive={false} name="P25–P75" />
+        {/* The band opacities live in forecast.css (--fan-outer, --fan-inner): scripts/check-theme-contrast.mjs reads them. */}
+        <Area className="fan-band-outer" dataKey="band1090" type="linear" stroke="none" fill="var(--fan-median)" isAnimationActive={false} name="P10–P90" />
+        <Area className="fan-band-inner" dataKey="band2575" type="linear" stroke="none" fill="var(--fan-median)" isAnimationActive={false} name="P25–P75" />
+        {/* Each line sits on a wider --surface halo: the median is the same colour as the bands behind it, so on the bands alone it would not stand out. */}
+        <Line className="fan-halo" dataKey="paid" type="linear" stroke="var(--surface)" strokeWidth={5} strokeDasharray="6 4" dot={false} isAnimationActive={false} legendType="none" tooltipType="none" />
         <Line dataKey="paid" type="linear" stroke="var(--fan-paid)" strokeWidth={2} strokeDasharray="6 4" dot={false} isAnimationActive={false} name="Paid in" />
+        <Line className="fan-halo" dataKey="p50" type="linear" stroke="var(--surface)" strokeWidth={6} dot={false} isAnimationActive={false} legendType="none" tooltipType="none" />
         <Line dataKey="p50" type="linear" stroke="var(--fan-median)" strokeWidth={2.5} dot={false} isAnimationActive={false} name="Median" />
       </ComposedChart>
     </ResponsiveContainer>}

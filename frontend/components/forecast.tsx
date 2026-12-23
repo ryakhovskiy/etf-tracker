@@ -344,9 +344,12 @@ export function Forecast({ id }: { id: string }) {
   const mcInvalid = model === "MONTE_CARLO" && !mcResult.valid;
   const savedMc = useMemo(() => saved ? settingsMonteCarlo(saved) : [], [saved]);
   const mcField = useMemo(() => mcResult.valid ? monteCarloPatch(mcResult.overrides, savedMc) : undefined, [mcResult, savedMc]);
-  const invalid = Object.values(savingErrors).some(Boolean) || Object.values(rateErrors).some(Boolean) || !!horizonError || cyclesInvalid || mcInvalid;
+  // Monte Carlo ignores the scenario rates and disables their fields: an invalid rate draft is kept for Simple and Advanced, but while Monte Carlo is selected it neither blocks Save nor is sent (the saved rate goes instead).
+  const ratesActive = model !== "MONTE_CARLO";
+  const sentRates = useMemo(() => drafts ? Object.fromEntries(scenarios.map(s => [s, ratesActive || !rateErrors[s] ? drafts.rates[s] : show(saved?.rates[s] ?? defaultRates[s])])) as Record<Scenario, string> : null, [drafts, ratesActive, rateErrors, saved]);
+  const invalid = Object.values(savingErrors).some(Boolean) || (ratesActive && Object.values(rateErrors).some(Boolean)) || !!horizonError || cyclesInvalid || mcInvalid;
   // No body for an invalid length or event list: nothing is built or sent until the fields are valid.
-  const body = useMemo(() => drafts && horizonYears !== null && !cyclesInvalid ? settingsBody(drafts.scenario, drafts.rates, effectiveSavings, instrumentIds, horizonYears, drafts.model, cyclesField, mcField) : null, [drafts, effectiveSavings, instrumentIds, horizonYears, cyclesInvalid, cyclesField, mcField]);
+  const body = useMemo(() => drafts && horizonYears !== null && !cyclesInvalid ? settingsBody(drafts.scenario, sentRates ?? drafts.rates, effectiveSavings, instrumentIds, horizonYears, drafts.model, cyclesField, mcField) : null, [drafts, sentRates, effectiveSavings, instrumentIds, horizonYears, cyclesInvalid, cyclesField, mcField]);
   const savedBody = useMemo(() => saved ? settingsBody(saved.scenario, saved.rates, Object.fromEntries(saved.savings.map(s => [s.instrumentId, s.amount])), instrumentIds, settingsHorizon(saved), settingsModel(saved)) : null, [saved, instrumentIds]);
   // An invalid length is never sent, so it counts as a change by itself (the saved value is always valid).
   const dirty = !!drafts && !!savedBody && (!body || JSON.stringify(body) !== JSON.stringify(savedBody));
@@ -362,7 +365,7 @@ export function Forecast({ id }: { id: string }) {
   }, [basis, rate, savingsKey, horizonYears, cyclesKey, model === "MONTE_CARLO"]);
   const projection = liveProjection;
   // Monte Carlo: the estimates (loaded once the model is selected), the tickers in the projection and the parameters in force for each.
-  const estimates = useEstimates(id, model === "MONTE_CARLO" && !!basis, instrumentIds.join(","));
+  const estimates = useEstimates(id, model === "MONTE_CARLO" && !!basis, instrumentIds.join(","), basis?.asOf ?? "");
   const liveSavings = useMemo(() => Object.fromEntries((JSON.parse(savingsKey) as { instrumentId: number; amount: string }[]).map(s => [s.instrumentId, s.amount])) as Record<number, string>, [savingsKey]);
   // Every item of the basis has a parameter row and is validated, whether or not it is simulated right now (an unheld ticker without a saving is not).
   const mcParamsById = useMemo(() => Object.fromEntries((basis?.items ?? []).map(item => [item.instrumentId, mcParams(estimates.byId[item.instrumentId], drafts?.mc[item.instrumentId])])) as Record<number, McParams>, [basis, estimates.byId, drafts?.mc]);
@@ -435,8 +438,8 @@ export function Forecast({ id }: { id: string }) {
             {scenarios.map(s => <div key={s} className="forecast-scenario">
               <label className="forecast-radio"><input type="radio" name={`forecast-scenario-${id}`} value={s} data-testid={`forecast-scenario-${s}`} checked={drafts.scenario === s} onChange={() => edit(d => ({ ...d, scenario: s }))} />{scenarioLabels[s]}</label>
               <label className="forecast-rate"><span className="sr-only">{scenarioLabels[s]} growth rate in percent per year</span>
-                <input inputMode="decimal" autoComplete="off" data-testid={`forecast-rate-${s}`} value={drafts.rates[s]} aria-invalid={!!rateErrors[s]} aria-describedby={rateErrors[s] ? `forecast-rate-error-${s}` : undefined} onChange={event => edit(d => ({ ...d, rates: { ...d.rates, [s]: event.target.value } }))} /> %</label>
-              {rateErrors[s] && <small className="field-error" id={`forecast-rate-error-${s}`} role="alert">{rateErrors[s]}</small>}
+                <input inputMode="decimal" autoComplete="off" data-testid={`forecast-rate-${s}`} value={drafts.rates[s]} aria-invalid={ratesActive && !!rateErrors[s]} aria-describedby={ratesActive && rateErrors[s] ? `forecast-rate-error-${s}` : undefined} onChange={event => edit(d => ({ ...d, rates: { ...d.rates, [s]: event.target.value } }))} /> %</label>
+              {ratesActive && rateErrors[s] && <small className="field-error" id={`forecast-rate-error-${s}`} role="alert">{rateErrors[s]}</small>}
             </div>)}
           </fieldset>
           <fieldset className="forecast-horizon" data-testid="forecast-horizon-group">

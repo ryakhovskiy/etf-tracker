@@ -91,7 +91,6 @@ export function parseRate(raw: string): Parsed {
   return { value: d.toFixed(2), error: null };
 }
 
-/** The forecast length in years: trimmed digits only (1 or 2 of them, so `05` reads as 5), then 5 to 60. No sign, decimals, exponent or separators. */
 /** An expected return in percent p.a.: -20 to 30 with up to 2 decimals. Empty is an error (use Reset to follow the estimate). */
 export function parseMcReturn(raw: string): Parsed {
   const text = normalize(raw).replace(/^[−–]/, "-");
@@ -119,6 +118,8 @@ export type McDraftsResult = {
   /** Valid overrides for every instrument with at least one value, ascending by id. An invalid field counts as following the estimate here; `valid` says whether to save. */
   overrides: McOverride[];
   errors: Record<number, McDraftErrors>;
+  /** A list-level problem (too many overrides; only reachable when the portfolio item limit is raised above the server's 100). */
+  countError: string | null;
   valid: boolean;
 };
 export function parseMcDrafts(drafts: Record<number, McOverrideDraft>, instrumentIds: readonly number[]): McDraftsResult {
@@ -133,8 +134,8 @@ export function parseMcDrafts(drafts: Record<number, McOverrideDraft>, instrumen
     if (errors[id].expectedReturn || errors[id].volatility) valid = false;
     if (ret?.value || vol?.value) overrides.push({ instrumentId: id, expectedReturn: ret?.value ?? null, volatility: vol?.value ?? null });
   }
-  if (overrides.length > mcOverrideMax) valid = false;
-  return { overrides, errors, valid };
+  const countError = overrides.length > mcOverrideMax ? `At most ${mcOverrideMax} tickers can have edited values.` : null;
+  return { overrides, errors, countError, valid: valid && !countError };
 }
 
 export const sameOverrides = (a: readonly McOverride[], b: readonly McOverride[]) => JSON.stringify(normalizeOverrides(a)) === JSON.stringify(normalizeOverrides(b));
@@ -156,6 +157,7 @@ export function settingsMonteCarlo(settings: { monteCarlo?: unknown }): McOverri
 export const draftsFromOverrides = (overrides: readonly McOverride[]): Record<number, McOverrideDraft> =>
   Object.fromEntries(overrides.map(item => [item.instrumentId, { expectedReturn: item.expectedReturn === null ? null : item.expectedReturn.replace(".", ","), volatility: item.volatility === null ? null : item.volatility.replace(".", ",") }]));
 
+/** The forecast length in years: trimmed digits only (1 or 2 of them, so `05` reads as 5), then 5 to 60. No sign, decimals, exponent or separators. */
 export function parseHorizon(raw: string): { value: number | null; error: string | null } {
   const text = raw.trim();
   const error = `Enter a whole number of years from ${horizonMin} to ${horizonMax}.`;

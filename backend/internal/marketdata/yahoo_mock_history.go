@@ -29,6 +29,12 @@ var mockWalks = map[string]mockWalk{
 
 const mockOriginDay = "2010-01-01"
 
+// mockOriginDayNumber is mockOriginDay as whole days since 1970-01-01. The walk
+// counts days up from it, so the shock key is unsigned at its source and needs
+// no signed-to-unsigned conversion. Changing it changes every mock close, which
+// the mock history tests would catch.
+const mockOriginDayNumber uint64 = 14610
+
 // splitmix64 is a small deterministic hash used for the shocks.
 func splitmix64(x uint64) uint64 {
 	x += 0x9e3779b97f4a7c15
@@ -38,12 +44,12 @@ func splitmix64(x uint64) uint64 {
 }
 
 // mockShock is a standard normal that depends only on the symbol and the day.
-func mockShock(symbol string, dayNumber int64) float64 {
+func mockShock(symbol string, dayNumber uint64) float64 {
 	var h uint64 = 1469598103934665603
 	for _, c := range []byte(symbol) {
 		h = (h ^ uint64(c)) * 1099511628211
 	}
-	a := splitmix64(h ^ uint64(dayNumber))
+	a := splitmix64(h ^ dayNumber)
 	b := splitmix64(a)
 	u1 := (float64(a>>11) + 0.5) / (1 << 53)
 	u2 := (float64(b>>11) + 0.5) / (1 << 53)
@@ -97,11 +103,11 @@ func mockLongHistory(symbol string, from, to time.Time) ([]byte, bool) {
 	if !end.After(last) {
 		end = last.AddDate(0, 0, 1)
 	}
-	for d := origin; d.Before(end); d = d.AddDate(0, 0, 1) {
+	for d, dayNumber := origin, mockOriginDayNumber; d.Before(end); d, dayNumber = d.AddDate(0, 0, 1), dayNumber+1 {
 		if d.Weekday() == time.Saturday || d.Weekday() == time.Sunday {
 			continue
 		}
-		walk += mu + sd*mockShock(symbol, d.Unix()/86400)
+		walk += mu + sd*mockShock(symbol, dayNumber)
 		day := d.Format("2006-01-02")
 		switch day {
 		case firstDay:

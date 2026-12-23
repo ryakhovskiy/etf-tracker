@@ -3,6 +3,7 @@ package marketdata
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -11,26 +12,22 @@ import (
 // estimates. For a long history request (more than mockLongHistoryDays) the mock
 // therefore answers with a generated series: weekday closes of a geometric
 // random walk whose shocks depend only on the symbol and the day, so every
-// request sees the same value for a given day, and the series ends at the
-// recorded last close of the fixture. No network, no recorded data involved.
+// request sees the same value for a given day. The recorded fixture bars keep
+// their recorded closes and the walk is anchored on them. No network involved.
 const mockLongHistoryDays = 2000
 
 type mockWalk struct {
 	currency string
-	anchor   float64 // close on mockAnchorDay
 	drift    float64 // log drift per year
 	vol      float64 // log volatility per year
 }
 
 var mockWalks = map[string]mockWalk{
-	"SAP.DE": {"EUR", 210.75, 0.09, 0.24},
-	"VHYD.L": {"USD", 91.785, 0.06, 0.15},
+	"SAP.DE": {"EUR", 0.09, 0.24},
+	"VHYD.L": {"USD", 0.06, 0.15},
 }
 
-const (
-	mockOriginDay = "2010-01-01"
-	mockAnchorDay = "2026-11-06"
-)
+const mockOriginDay = "2010-01-01"
 
 // splitmix64 is a small deterministic hash used for the shocks.
 func splitmix64(x uint64) uint64 {
@@ -53,46 +50,77 @@ func mockShock(symbol string, dayNumber int64) float64 {
 	return math.Sqrt(-2*math.Log(u1)) * math.Cos(2*math.Pi*u2)
 }
 
+// mockFixtureFile is the recorded ten-bar fixture of each generated symbol.
+var mockFixtureFile = map[string]string{"SAP.DE": "chart-sap", "VHYD.L": "chart-vhyd"}
+
 // mockLongHistory returns the chart body for symbol over [from, to) or false when
-// the symbol has no generated series.
+// the symbol has no generated series. On the days of the recorded fixture it
+// returns the recorded closes (the history store keeps one close per instrument
+// and day, so a long and a short request must agree). Before the first and after
+// the last recorded day the generated walk continues from the recorded close.
 func mockLongHistory(symbol string, from, to time.Time) ([]byte, bool) {
 	w, ok := mockWalks[symbol]
 	if !ok {
 		return nil, false
 	}
+	raw, err := fixtures.ReadFile("testdata/marketdata/yahoo/" + mockFixtureFile[symbol] + ".json")
+	if err != nil {
+		return nil, false
+	}
+	recorded, err := ParseYahooChart(raw)
+	if err != nil || len(recorded.Points) == 0 || recorded.Currency != w.currency {
+		return nil, false
+	}
+	known := map[string]string{}
+	for _, p := range recorded.Points {
+		known[p.Day] = p.Close
+	}
+	firstDay, lastDay := recorded.Points[0].Day, recorded.Points[len(recorded.Points)-1].Day
+	firstClose, _ := strconv.ParseFloat(recorded.Points[0].Close, 64)
+	lastClose, _ := strconv.ParseFloat(recorded.Points[len(recorded.Points)-1].Close, 64)
+
 	origin, _ := time.Parse("2006-01-02", mockOriginDay)
-	anchor, _ := time.Parse("2006-01-02", mockAnchorDay)
 	const tradingDays = 252.0
 	mu, sd := w.drift/tradingDays-w.vol*w.vol/(2*tradingDays), w.vol/math.Sqrt(tradingDays)
-	var ts, closes []string
-	var walk, atAnchor float64
+	// The walk over every weekday from the origin up to the requested end.
 	type bar struct {
-		at   time.Time
+		day  string
 		walk float64
 	}
 	var bars []bar
+	var walk, atFirst, atLast float64
 	for d := origin; d.Before(to); d = d.AddDate(0, 0, 1) {
 		if d.Weekday() == time.Saturday || d.Weekday() == time.Sunday {
 			continue
 		}
 		walk += mu + sd*mockShock(symbol, d.Unix()/86400)
-		if d.Equal(anchor) {
-			atAnchor = walk
+		day := d.Format("2006-01-02")
+		switch day {
+		case firstDay:
+			atFirst = walk
+		case lastDay:
+			atLast = walk
 		}
 		if !d.Before(from) {
-			bars = append(bars, bar{d, walk})
+			bars = append(bars, bar{day, walk})
 		}
 	}
-	if atAnchor == 0 { // the anchor lies after the requested range
-		for d := origin; !d.After(anchor); d = d.AddDate(0, 0, 1) {
-			if d.Weekday() != time.Saturday && d.Weekday() != time.Sunday {
-				atAnchor += mu + sd*mockShock(symbol, d.Unix()/86400)
-			}
-		}
-	}
+	var ts, closes []string
 	for _, b := range bars {
-		ts = append(ts, fmt.Sprint(b.at.Add(12*time.Hour).Unix()))
-		closes = append(closes, fmt.Sprintf("%.4f", w.anchor*math.Exp(b.walk-atAnchor)))
+		var value string
+		switch c, isKnown := known[b.day]; {
+		case isKnown:
+			value = c
+		case b.day < firstDay:
+			value = fmt.Sprintf("%.4f", firstClose*math.Exp(b.walk-atFirst))
+		case b.day <= lastDay:
+			continue // a weekday inside the recording without a bar stays a closure
+		default:
+			value = fmt.Sprintf("%.4f", lastClose*math.Exp(b.walk-atLast))
+		}
+		d, _ := time.Parse("2006-01-02", b.day)
+		ts = append(ts, fmt.Sprint(d.Add(12*time.Hour).Unix()))
+		closes = append(closes, value)
 	}
 	body := fmt.Sprintf(`{"chart":{"result":[{"meta":{"symbol":%q,"currency":%q,"exchangeTimezoneName":"UTC"},"timestamp":[%s],"indicators":{"quote":[{"close":[%s]}]}}],"error":null}}`,
 		symbol, w.currency, strings.Join(ts, ","), strings.Join(closes, ","))

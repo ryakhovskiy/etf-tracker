@@ -93,6 +93,30 @@ test('Monte Carlo discards stale estimates when the ticker set changes, fails an
   expect(unexpected).toEqual([]);
 });
 
+test('a short Monte Carlo run finishes without flashing a progress bar', async ({ page }) => {
+  const unexpected = await mockAPI(page);
+  await page.route('**/api/portfolios/1/forecast-estimates', route => route.fulfill({ json: estimatesFor(forecastBasis) }));
+  await page.goto('/portfolios/1/forecast');
+  await ready(page, 'forecast');
+  await page.getByTestId('forecast-horizon').fill('5');
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 60_000));
+  await page.evaluate(() => {
+    window.sawProgress = false;
+    new MutationObserver(() => {
+      if (document.querySelector('[data-testid="forecast-mc-progress"]')) window.sawProgress = true;
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  await page.getByTestId('forecast-model-MONTE_CARLO').press('Space');
+  await expect(page.getByTestId('forecast-mc-return-1')).toHaveValue('6,85');
+  // Run the real worker while the page clock stays below the reveal deadline.
+  await page.clock.runFor(250);
+  await expect(page.getByTestId('forecast-mc-status')).toHaveAttribute('data-state', 'ready');
+  await page.clock.runFor(1000);
+  expect(await page.evaluate(() => window.sawProgress)).toBe(false);
+  expect(unexpected).toEqual([]);
+});
+
 test('a failed Monte Carlo rerun clears previous outcomes and Retry recovers', async ({ page }) => {
   const unexpected = await mockAPI(page);
   await page.route('**/api/portfolios/1/forecast-estimates', route => route.fulfill({ json: estimatesFor(forecastBasis) }));
@@ -100,24 +124,53 @@ test('a failed Monte Carlo rerun clears previous outcomes and Retry recovers', a
   await ready(page, 'forecast');
   await page.getByTestId('forecast-model-MONTE_CARLO').check();
   await expect(page.getByTestId('forecast-mc-table')).toBeVisible();
-  // Fail just the next simulation through the worker's normal reply protocol.
+  const bar = page.getByTestId('forecast-mc-progress');
+  await expect(bar).toHaveCount(0);
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 60_000));
+  // Hold a rerun at 60% and fail its replacement through the worker's reply protocol.
   await page.evaluate(() => {
     const RealWorker = window.Worker;
     window.Worker = class extends RealWorker {
       postMessage(message, ...rest) {
         if (!message?.input?.tickers) return super.postMessage(message, ...rest);
-        window.Worker = RealWorker;
-        this.dispatchEvent(new MessageEvent('message', { data: { id: message.id, error: 'Test failure' } }));
+        const reply = data => this.dispatchEvent(new MessageEvent('message', { data: { id: message.id, ...data } }));
+        if (message.input.months === 72) {
+          reply({ progress: 0.6 });
+        } else {
+          window.Worker = RealWorker;
+          reply({ error: 'Test failure' });
+        }
       }
     };
   });
+  await page.getByTestId('forecast-horizon').fill('6');
+  await expect(page.getByTestId('forecast-mc-status')).toHaveAttribute('data-state', 'running');
+  await page.clock.runFor(200); // input debounce
+  await page.clock.runFor(299);
+  await expect(bar).toHaveCount(0);
+  await page.clock.runFor(1);
+  await expect(bar).toHaveAttribute('aria-valuenow', '60');
+  for (const selector of ['.chart-plot', '.forecast-tiles', '.forecast-table-scroll']) {
+    const previous = page.getByTestId('forecast-mc').locator(selector);
+    await expect(previous).toBeVisible();
+    await expect(previous).toHaveCSS('opacity', '0.6');
+  }
   await page.getByTestId('forecast-horizon').fill('5');
+  await expect(bar).toHaveAttribute('aria-valuenow', '0');
+  await expect(page.getByTestId('forecast-mc-progress-value')).toHaveText('0 %');
+  await page.clock.runFor(200);
   await expect(page.getByTestId('forecast-mc-error')).toContainText('Test failure');
+  await page.clock.runFor(1);
+  await expect(bar).toHaveCount(0);
+  await page.clock.resume();
   for (const part of ['chart', 'tiles', 'table']) await expect(page.getByTestId('forecast-mc-' + part)).toHaveCount(0);
   await page.getByTestId('forecast-mc-retry').click();
   await expect(page.getByTestId('forecast-mc-status')).toHaveAttribute('data-state', 'ready');
   await expect(page.getByTestId('forecast-mc-tile-2031')).toBeVisible();
   await expect(page.getByTestId('forecast-mc-error')).toHaveCount(0);
+  await expect(bar).toHaveCount(0);
+  await expect(page.getByTestId('forecast-mc-tiles')).toHaveCSS('opacity', '1');
   expect(unexpected).toEqual([]);
 });
 
@@ -150,6 +203,67 @@ test('Monte Carlo reserves 100% for targets every path reaches', async ({ page }
 });
 
 for (const theme of themes) {
+  test(theme + ' Monte Carlo reports accessible progress through a 60-year run', async ({ page }) => {
+    const unexpected = await mockAPI(page);
+    const errors = captureBrowserErrors(page);
+    const basis = {
+      ...forecastBasis,
+      items: Array.from({ length: 20 }, (_, i) => ({
+        ...forecastBasis.items[0], instrumentId: i + 1, ticker: 'ETF' + i, name: 'Fund ' + i,
+      })),
+    };
+    const settings = {
+      model: 'MONTE_CARLO', scenario: 'REALISTIC', horizonYears: 60, cycles: null, savings: [],
+      rates: { OPTIMISTIC: '7.00', REALISTIC: '5.00', NORMAL: '2.00', PESSIMISTIC: '-3.00' },
+      monteCarlo: basis.items.map(({ instrumentId }) => ({ instrumentId, expectedReturn: '7.00', volatility: '18.00' })),
+    };
+    await page.route('**/api/portfolios/1/forecast-settings', route => route.fulfill({ json: settings }));
+    await page.route('**/api/portfolios/1/forecast', route => route.fulfill({ json: basis }));
+    await page.route('**/api/portfolios/1/forecast-estimates', route => route.fulfill({ json: estimatesFor(basis) }));
+    await page.addInitScript(value => {
+      localStorage.setItem('holdings.theme', value);
+      // Capture even the last paint before React removes the completed bar.
+      window.progressSamples = [];
+      new MutationObserver(() => {
+        const bar = document.querySelector('[data-testid="forecast-mc-progress"]');
+        if (!bar) return;
+        const now = Number(bar.getAttribute('aria-valuenow'));
+        if (window.progressSamples.at(-1)?.now === now) return;
+        const text = bar.querySelector('[data-testid="forecast-mc-progress-value"]').textContent;
+        const width = bar.querySelector('.forecast-mc-progress-fill').style.width;
+        window.progressSamples.push({ now, text, width });
+      }).observe(document, { childList: true, subtree: true, attributeFilter: ['aria-valuenow'] });
+    }, theme);
+    await page.goto('/portfolios/1/forecast');
+    const bar = page.getByTestId('forecast-mc-progress');
+    await expect(bar).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    await expect(bar).toHaveRole('progressbar');
+    await expect(bar).toHaveAccessibleName('Simulation progress');
+    await expect(bar).toHaveAttribute('aria-valuemin', '0');
+    await expect(bar).toHaveAttribute('aria-valuemax', '100');
+    await expect(page.getByTestId('forecast-mc')).toHaveAttribute('aria-busy', 'true');
+    await expect(page.getByTestId('forecast-mc-chart')).toHaveCount(0);
+    const fill = bar.locator('.forecast-mc-progress-fill');
+    await expect(fill).toHaveCSS('animation-name', 'none');
+    expect(await fill.evaluate(el => parseFloat(getComputedStyle(el).transitionDuration))).toBeLessThan(0.001);
+    await assertNoOverflow(page, theme + ' progress at ' + page.viewportSize().width);
+    await expect(page.getByTestId('forecast-mc-status')).toHaveAttribute('data-state', 'ready', { timeout: 30000 });
+    await expect(bar).toHaveCount(0);
+    const samples = await page.evaluate(() => window.progressSamples);
+    expect(samples.filter(s => s.now > 0 && s.now < 100).length).toBeGreaterThan(1);
+    expect(samples.at(-1).now).toBe(100);
+    let previous = -1;
+    for (const { now, text, width } of samples) {
+      expect(now).toBeGreaterThan(previous);
+      expect(text).toBe(now + ' %');
+      expect(width).toBe(now + '%');
+      previous = now;
+    }
+    expect(errors).toEqual([]);
+    expect(unexpected).toEqual([]);
+  });
+
   test(theme + ' Monte Carlo renders the fan in a worker and responds to keyboard input', async ({ page }) => {
     await page.addInitScript(value => localStorage.setItem('holdings.theme', value), theme);
     const unexpected = await mockAPI(page);

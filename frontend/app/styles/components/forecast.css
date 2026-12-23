@@ -123,7 +123,8 @@ html[data-theme^="tech-"] .forecast-mc-head i { border-radius: 2px; }
 .forecast-mc-target input { width: 180px; text-align: right; }
 .forecast-mc-state { margin: 0; font-size: 13px; }
 /* While a re-run is going the previous result stays, dimmed, under the progress bar. */
-.forecast-mc[aria-busy="true"] .chart-plot, .forecast-mc[aria-busy="true"] .forecast-tiles, .forecast-mc[aria-busy="true"] .forecast-table-scroll { opacity: 0.6; }
+.forecast-mc-results { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
+.forecast-mc-results[aria-busy="true"] .chart-plot, .forecast-mc-results[aria-busy="true"] .forecast-tiles, .forecast-mc-results[aria-busy="true"] .forecast-table-scroll { opacity: 0.6; }
 .forecast-mc-progress { display: grid; gap: 8px; padding: 14px 18px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
 .forecast-mc-progress-label { margin: 0; font-weight: 550; font-variant-numeric: tabular-nums; }
 .forecast-mc-progress-track { height: 12px; overflow: hidden; background: var(--surface-sunken); border: 1px solid var(--border-strong); border-radius: 999px; }

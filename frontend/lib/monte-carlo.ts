@@ -246,13 +246,20 @@ const bandIndices = (paths: number): number[] => {
   return [...set].sort((a, b) => a - b);
 };
 
-/** Reads the bands of every row of a row-major matrix (row k = entries k*paths .. k*paths+paths-1); the rows are partly reordered in place. */
-function readBands(matrix: Float64Array, rows: number, paths: number): Bands {
+/** Rows read per step of `bandSteps`: about 8 ms of work for 2,000 paths. */
+const rowsPerStep = 24;
+
+/**
+ * Reads the bands of every row of a row-major matrix (row k = entries k*paths .. k*paths+paths-1); the rows are partly reordered in place.
+ * A generator so that a caller can pause between batches of rows: each `yield` is the number of rows done, the return value is the bands.
+ */
+function* bandSteps(matrix: Float64Array, rows: number, paths: number): Generator<number, Bands, undefined> {
   const bands = newBands(rows), at = bandIndices(paths);
   for (let k = 0; k < rows; k++) {
     const row = matrix.subarray(k * paths, (k + 1) * paths);
     multiSelect(row, 0, paths - 1, at, 0, at.length - 1);
     for (const key of bandKeys) bands[key][k] = percentile(row, bandLevels[key]);
+    if ((k + 1) % rowsPerStep === 0 && k + 1 < rows) yield k + 1;
   }
   return bands;
 }
@@ -265,8 +272,8 @@ type Run = {
   drift: number; beta: number; noise: number; saving: number; yieldMonth: number;
 };
 
-/** Months advanced per step of the simulation (and so per possible pause): about 5 ms of work for 2,000 paths. */
-const monthsPerStep = 24;
+/** Months advanced per step of the simulation (and so per possible pause): a few ms of work for 2,000 paths. */
+const monthsPerStep = 12;
 /** Smallest progress change that is reported to a callback. */
 export const progressStep = 0.02;
 
@@ -302,6 +309,16 @@ function advance(run: Run, k0: number, k1: number): void {
   }
 }
 
+/** `bandSteps` with its row counts mapped onto a progress range [from, to]. */
+function* bandsWithProgress(matrix: Float64Array, rows: number, paths: number, from: number, to: number): Generator<number, Bands, undefined> {
+  const steps = bandSteps(matrix, rows, paths);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+    yield from + (to - from) * (step.value / rows);
+  }
+}
+
 /**
  * The simulation as a sequence of small steps: each `yield` is a progress fraction (0..1, never decreasing) at a point where the caller may pause or report,
  * and the return value is the result. `simulate` runs it to the end; a caller that must keep a page responsive resumes it in time slices.
@@ -316,14 +333,14 @@ export function* simulationSteps(input: McInput): Generator<number, McResult, un
     drift: 0, beta: 0, noise: 0, saving: 0, yieldMonth: 0,
   };
   const { terms, values, totalValues, totalDividends, state, price, units, dividends } = run;
-  // Progress: 3 % for the cycle timelines, 92 % shared by the tickers (85 % months, 15 % bands each), 5 % for the totals.
+  // Progress is the estimated share of the work: 3 % for the cycle timelines, 92 % shared by the tickers (85 % months, 15 % bands each), 5 % for the totals (1.5 % paid-in and dividends, 3.5 % bands).
   const setup = 0.03, tickerShare = 0.92, count = Math.max(1, input.tickers.length);
   if (input.cycles !== false) {
     const one = new Float64Array(rows);
     for (let p = 0; p < paths; p++) {
       cycleTerms(K, seed, p, one);
       for (let k = 1; k <= K; k++) terms[k * paths + p] = one[k];
-      if ((p + 1) % 250 === 0) yield setup * ((p + 1) / paths);
+      if ((p + 1) % 25 === 0) yield setup * ((p + 1) / paths);
     }
   }
   yield setup;
@@ -339,7 +356,7 @@ export function* simulationSteps(input: McInput): Generator<number, McResult, un
       advance(run, k, last);
       yield base + span * 0.85 * (last / K);
     }
-    tickers.push({ instrumentId: ticker.instrumentId, bands: readBands(values, rows, paths) });
+    tickers.push({ instrumentId: ticker.instrumentId, bands: yield* bandsWithProgress(values, rows, paths, base + span * 0.85, base + span) });
     done++;
     yield setup + tickerShare * done / count;
   }
@@ -355,11 +372,11 @@ export function* simulationSteps(input: McInput): Generator<number, McResult, un
     const row = totalDividends.subarray(k * paths, (k + 1) * paths);
     multiSelect(row, 0, paths - 1, middles, 0, 1);
     dividendsP50[k] = percentile(row, 0.5);
-    if ((k + 1) % 120 === 0) yield final + 0.03 * ((k + 1) / rows);
+    if ((k + 1) % 12 === 0) yield final + 0.015 * ((k + 1) / rows);
   }
   const finalTotals = Float64Array.from(totalValues.subarray(K * paths, (K + 1) * paths)).sort();
-  yield final + 0.03;
-  const total = readBands(totalValues, rows, paths);
+  yield final + 0.015;
+  const total = yield* bandsWithProgress(totalValues, rows, paths, final + 0.015, final + 0.05);
   return { months: K, paths, tickers, total, dividendsP50, paidIn, belowPaid, finalTotals };
 }
 

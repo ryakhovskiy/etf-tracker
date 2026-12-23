@@ -27,8 +27,17 @@ function runOnMainThread(input: McInput, onProgress?: McProgress): McJob {
       try {
         for (;;) {
           const step = steps.next();
-          if (step.done) { onProgress?.(1); resolve(step.value); return; }
-          if (onProgress && step.value - reported >= progressStep) { reported = step.value; onProgress(step.value); }
+          // A callback may cancel the job: check right after every one, so a cancelled run reports nothing more and never resolves.
+          if (step.done) {
+            onProgress?.(1);
+            if (!cancelled) resolve(step.value);
+            return;
+          }
+          if (onProgress && step.value - reported >= progressStep) {
+            reported = step.value;
+            onProgress(step.value);
+            if (cancelled) return;
+          }
           if (Date.now() - started >= sliceMs) break;
         }
       } catch (error) { reject(error); return; }
@@ -51,13 +60,13 @@ export function runSimulation(input: McInput, callback?: McProgress): McJob {
     return runOnMainThread(input, onProgress);
   }
   const id = ++jobId;
-  let fallback: McJob | null = null, done = false;
+  let fallback: McJob | null = null, done = false, cancelled = false;
   const promise = new Promise<McResult>((resolve, reject) => {
     worker.onmessage = (event: MessageEvent<{ id: number; progress?: number; result?: McResult; error?: string }>) => {
       if (event.data.id !== id || done) return;
       if (event.data.progress !== undefined) { onProgress(event.data.progress); return; }
       done = true; worker.terminate();
-      if (event.data.result) { finish(); resolve(event.data.result); } else reject(new Error(event.data.error ?? "Simulation failed"));
+      if (event.data.result) { finish(); if (!cancelled) resolve(event.data.result); } else if (!cancelled) reject(new Error(event.data.error ?? "Simulation failed"));
     };
     // A worker that cannot load (blocked, unsupported module workers) falls back to the main thread.
     worker.onerror = event => {
@@ -68,5 +77,5 @@ export function runSimulation(input: McInput, callback?: McProgress): McJob {
     };
     worker.postMessage({ id, input });
   });
-  return { promise, cancel: () => { done = true; worker.terminate(); fallback?.cancel(); } };
+  return { promise, cancel: () => { cancelled = true; done = true; worker.terminate(); fallback?.cancel(); } };
 }

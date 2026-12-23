@@ -394,7 +394,8 @@ export function McSection({ basis, savings, horizonYears, params, hidden, onTogg
     <p role="status" data-testid="forecast-mc-empty">{allTickers.length ? "No tickers selected. Use the legend to show a ticker." : "Nothing to project yet. Enter a monthly saving for a ticker above."}</p>
     {allTickers.length > 0 && <TickerLegend allTickers={allTickers} hidden={hidden} onToggle={onToggle} />}
   </div>;
-  return <div className="forecast-mc" data-testid="forecast-mc" aria-busy={running}>
+  // aria-busy covers only the previous results being replaced (data-testid forecast-mc-results): the status line and the progress bar stay outside it, so their start announcement is not suppressed.
+  return <div className="forecast-mc" data-testid="forecast-mc">
     <div className="forecast-mc-toolbar">
       <label className="forecast-mc-show"><span>Show</span>
         <select data-testid="forecast-mc-show" value={String(shownId)} onChange={event => setSelection(event.target.value === "total" ? "total" : Number(event.target.value))}>
@@ -410,11 +411,11 @@ export function McSection({ basis, savings, horizonYears, params, hidden, onTogg
     {target.error && <small className="field-error" id="forecast-mc-target-error" role="alert">{target.error}</small>}
     {sim.status === "error" && <p className="field-error" role="alert" data-testid="forecast-mc-error">The simulation failed: {sim.error} <button type="button" data-testid="forecast-mc-retry" onClick={sim.retry}>Retry</button></p>}
     {progressVisible && <Progress fraction={sim.progress} />}
-    {result && <>
+    {result && <div className="forecast-mc-results" data-testid="forecast-mc-results" aria-busy={running}>
       {target.value !== null && <p id="forecast-mc-target-result" data-testid="forecast-mc-target-result">Chance to reach {eur(target.value)} by {dateLabel(dates[dates.length - 1])}: <strong>{formatChance(chanceAtLeast(result.finalTotals, target.value))}</strong></p>}
       <MemoFan result={result} dates={dates} selection={shownId} paid={paid} start={basis.asOf} allTickers={allTickers} hidden={hidden} onToggle={onToggle} />
       <Tiles result={result} dates={dates} target={target.value} />
       <McTable result={result} dates={dates} names={names} />
-    </>}
+    </div>}
   </div>;
 }

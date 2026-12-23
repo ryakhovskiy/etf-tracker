@@ -93,6 +93,34 @@ test('Monte Carlo discards stale estimates when the ticker set changes, fails an
   expect(unexpected).toEqual([]);
 });
 
+test('a failed Monte Carlo rerun clears previous outcomes and Retry recovers', async ({ page }) => {
+  const unexpected = await mockAPI(page);
+  await page.route('**/api/portfolios/1/forecast-estimates', route => route.fulfill({ json: estimatesFor(forecastBasis) }));
+  await page.goto('/portfolios/1/forecast');
+  await ready(page, 'forecast');
+  await page.getByTestId('forecast-model-MONTE_CARLO').check();
+  await expect(page.getByTestId('forecast-mc-table')).toBeVisible();
+  // Fail just the next simulation through the worker's normal reply protocol.
+  await page.evaluate(() => {
+    const RealWorker = window.Worker;
+    window.Worker = class extends RealWorker {
+      postMessage(message, ...rest) {
+        if (!message?.input?.tickers) return super.postMessage(message, ...rest);
+        window.Worker = RealWorker;
+        this.dispatchEvent(new MessageEvent('message', { data: { id: message.id, error: 'Test failure' } }));
+      }
+    };
+  });
+  await page.getByTestId('forecast-horizon').fill('5');
+  await expect(page.getByTestId('forecast-mc-error')).toContainText('Test failure');
+  for (const part of ['chart', 'tiles', 'table']) await expect(page.getByTestId('forecast-mc-' + part)).toHaveCount(0);
+  await page.getByTestId('forecast-mc-retry').click();
+  await expect(page.getByTestId('forecast-mc-status')).toHaveAttribute('data-state', 'ready');
+  await expect(page.getByTestId('forecast-mc-tile-2031')).toBeVisible();
+  await expect(page.getByTestId('forecast-mc-error')).toHaveCount(0);
+  expect(unexpected).toEqual([]);
+});
+
 test('Monte Carlo reserves 100% for targets every path reaches', async ({ page }) => {
   const unexpected = await mockAPI(page);
   const basis = { ...forecastBasis, items: [{ ...forecastBasis.items[0], units: '1', priceEur: '10000.0000' }] };
@@ -108,7 +136,10 @@ test('Monte Carlo reserves 100% for targets every path reaches', async ({ page }
   const { finalTotals } = simulate({ invested: 200, months: 60, tickers: [
     { instrumentId: 1, price: 10000, units: 1, saving: 0, dividendYield: 0, mu: 0.0685, sigma: 0.172 },
   ] });
-  for (const [misses, expected] of [[0, '100 %'], [1, '> 99,9 %'], [2, '99,9 %'], [10, '99,5 %']]) {
+  for (const [misses, expected] of [
+    [0, '100 %'], [1, '> 99,9 %'], [2, '99,9 %'], [3, '99,9 %'], [10, '99,5 %'],
+    [1998, '0,1 %'], [1999, '< 0,1 %'],
+  ]) {
     const target = misses ? ((finalTotals[misses - 1] + finalTotals[misses]) / 2).toFixed(2) : '0.01';
     expect(finalTotals.filter(value => value >= Number(target))).toHaveLength(2000 - misses);
     await page.getByTestId('forecast-mc-target').fill(target);

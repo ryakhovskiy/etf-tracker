@@ -149,6 +149,19 @@ test('visible totals, bands and loss probabilities use paired paths including mo
   assert.equal(chanceAtLeast([5, 10], 5), 1);
 });
 
+test('a 101st override blocks saving with a count error until one is reset', () => {
+  const ids = Array.from({ length: 101 }, (_, i) => i + 1);
+  const drafts = Object.fromEntries(ids.map(id => [id, { expectedReturn: '5', volatility: null }]));
+  const over = parseMcDrafts(drafts, ids);
+  assert.equal(over.valid, false);
+  assert.match(over.countError, /100/);
+  drafts[1].expectedReturn = null;
+  const atLimit = parseMcDrafts(drafts, ids);
+  assert.equal(atLimit.valid, true);
+  assert.equal(atLimit.countError, null);
+  assert.equal(atLimit.overrides.length, 100);
+});
+
 test('override validation and replacement distinguish unchanged, cleared and partially edited settings', () => {
   for (const [parse, low, high, below, above] of [
     [parseMcReturn, '-20', '30', '-20.01', '30,01'], [parseMcVolatility, '1', '100', '0.99', '100,01'],

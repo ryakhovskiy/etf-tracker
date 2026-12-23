@@ -47,8 +47,10 @@ When verification must avoid migration rollbacks, run the individual steps
 with `start backend --race --up-only` for the backend. The `all` step includes
 the migration rollback tests.
 
-Browser steps accept `--project`, `--grep`, `--grep-invert`, `--list` and spec
-paths such as `e2e/portfolio-order-daily-values.spec.mjs`.
+Browser steps accept `--project`, `--grep`, `--grep-invert`, `--list`, `--repeat-each=N`
+and spec paths such as `e2e/portfolio-order-daily-values.spec.mjs`.
+Use a positive integer for `N` to run each selected test that many times.
+Playwright reports each repetition separately and keeps retries disabled.
 
 The runner sets CI and mock-market-data mode, disables Next.js telemetry and
 uses same-origin API URLs. Go uses `GOPROXY=off`, the installed toolchain and

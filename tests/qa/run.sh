@@ -566,6 +566,10 @@ validate_playwright() {
         [[ $1 == --list ]] || die "Use --list without a value."
         playwright_args+=("$1")
         ;;
+      --repeat-each)
+        [[ $1 =~ ^--repeat-each=[1-9][0-9]*$ ]] || die "Use --repeat-each=N with a positive integer."
+        playwright_args+=("$1")
+        ;;
       e2e/*.spec.mjs)
         [[ $1 =~ ^e2e/[a-zA-Z0-9._/-]+\.spec\.mjs$ && $1 != *..* ]] ||
           die "Use a spec path under frontend/e2e."

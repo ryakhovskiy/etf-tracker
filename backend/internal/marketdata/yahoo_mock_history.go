@@ -89,7 +89,15 @@ func mockLongHistory(symbol string, from, to time.Time) ([]byte, bool) {
 	}
 	var bars []bar
 	var walk, atFirst, atLast float64
-	for d := origin; d.Before(to); d = d.AddDate(0, 0, 1) {
+	// The walk always runs through the last recorded day, so the anchors are set
+	// whatever the requested end (a request ending before the recording must give
+	// the same closes as one ending after it).
+	last, _ := time.Parse("2006-01-02", lastDay)
+	end := to
+	if !end.After(last) {
+		end = last.AddDate(0, 0, 1)
+	}
+	for d := origin; d.Before(end); d = d.AddDate(0, 0, 1) {
 		if d.Weekday() == time.Saturday || d.Weekday() == time.Sunday {
 			continue
 		}
@@ -101,7 +109,7 @@ func mockLongHistory(symbol string, from, to time.Time) ([]byte, bool) {
 		case lastDay:
 			atLast = walk
 		}
-		if !d.Before(from) {
+		if !d.Before(from) && d.Before(to) {
 			bars = append(bars, bar{day, walk})
 		}
 	}

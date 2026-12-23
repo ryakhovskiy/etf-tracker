@@ -257,59 +257,96 @@ function readBands(matrix: Float64Array, rows: number, paths: number): Bands {
   return bands;
 }
 
+/** The working arrays and the current ticker's parameters of a simulation run. */
+type Run = {
+  paths: number; rows: number;
+  terms: Float64Array; values: Float64Array; totalValues: Float64Array; totalDividends: Float64Array;
+  state: Int32Array; spare: Float64Array; price: Float64Array; units: Float64Array; dividends: Float64Array;
+  drift: number; beta: number; noise: number; saving: number; yieldMonth: number;
+};
+
+/** Months advanced per step of the simulation (and so per possible pause): about 5 ms of work for 2,000 paths. */
+const monthsPerStep = 24;
+/** Smallest progress change that is reported to a callback. */
+export const progressStep = 0.02;
+
+/** Advances every path of the current ticker through months k0..k1 (inclusive, consecutive: the normals come in pairs, odd months draw them). */
+function advance(run: Run, k0: number, k1: number): void {
+  const { paths, terms, values, totalValues, totalDividends, state, spare, price, units, dividends, drift, beta, noise, saving, yieldMonth } = run;
+  for (let k = k0; k <= k1; k++) {
+    const row = k * paths, odd = (k & 1) === 1;
+    for (let p = 0; p < paths; p++) {
+      let z: number;
+      if (odd) {
+        // Draw the pair: the normal now, its twin kept for the next month.
+        const at = 4 * p;
+        let a = state[at], b = state[at + 1], c = state[at + 2], d = state[at + 3];
+        let t = (((a + b) | 0) + d) | 0;
+        d = (d + 1) | 0; a = b ^ (b >>> 9); b = (c + (c << 3)) | 0; c = (c << 21) | (c >>> 11); c = (c + t) | 0;
+        const u1 = 1 - (t >>> 0) / 4294967296;
+        t = (((a + b) | 0) + d) | 0;
+        d = (d + 1) | 0; a = b ^ (b >>> 9); b = (c + (c << 3)) | 0; c = (c << 21) | (c >>> 11); c = (c + t) | 0;
+        const u2 = (t >>> 0) / 4294967296;
+        state[at] = a; state[at + 1] = b; state[at + 2] = c; state[at + 3] = d;
+        const radius = Math.sqrt(-2 * Math.log(u1)), angle = 2 * Math.PI * u2;
+        spare[p] = radius * Math.sin(angle);
+        z = radius * Math.cos(angle);
+      } else z = spare[p];
+      const grown = price[p] * Math.exp(drift + beta * terms[row + p] + noise * z);
+      price[p] = grown;
+      dividends[p] += units[p] * grown * yieldMonth;
+      if (saving > 0) units[p] += saving / grown;
+      const value = units[p] * grown;
+      values[row + p] = value; totalValues[row + p] += value; totalDividends[row + p] += dividends[p];
+    }
+  }
+}
+
 /**
- * Simulates every ticker over `paths` paths. The regime timeline of a path is keyed by (seed, path), each ticker's noise by (seed, path, instrumentId):
- * adding or hiding a ticker never changes another ticker's paths. The total is summed path by path, then read as percentiles.
- * Monthly log return r = ln(1+μ)/12 + β·c + s·ε, price × exp(r); savings buy units at that path's price; dividends are paid monthly at today's yield on the path's price, as `project` does.
+ * The simulation as a sequence of small steps: each `yield` is a progress fraction (0..1, never decreasing) at a point where the caller may pause or report,
+ * and the return value is the result. `simulate` runs it to the end; a caller that must keep a page responsive resumes it in time slices.
+ * Pausing and reporting never change a number: the same input gives the same result however the steps are driven.
  */
-export function simulate(input: McInput): McResult {
+export function* simulationSteps(input: McInput): Generator<number, McResult, undefined> {
   const paths = input.paths ?? mcPaths, seed = input.seed ?? mcSeed, rows = input.months + 1, K = input.months;
   // Row-major matrices (row k = entries k*paths + p) keep the hot loop on contiguous memory: for each month, every path in turn.
-  const terms = new Float64Array(rows * paths);
+  const run: Run = {
+    paths, rows, terms: new Float64Array(rows * paths), values: new Float64Array(rows * paths), totalValues: new Float64Array(rows * paths), totalDividends: new Float64Array(rows * paths),
+    state: new Int32Array(4 * paths), spare: new Float64Array(paths), price: new Float64Array(paths), units: new Float64Array(paths), dividends: new Float64Array(paths),
+    drift: 0, beta: 0, noise: 0, saving: 0, yieldMonth: 0,
+  };
+  const { terms, values, totalValues, totalDividends, state, price, units, dividends } = run;
+  // Progress: 3 % for the cycle timelines, 92 % shared by the tickers (85 % months, 15 % bands each), 5 % for the totals.
+  const setup = 0.03, tickerShare = 0.92, count = Math.max(1, input.tickers.length);
   if (input.cycles !== false) {
     const one = new Float64Array(rows);
-    for (let p = 0; p < paths; p++) { cycleTerms(K, seed, p, one); for (let k = 1; k <= K; k++) terms[k * paths + p] = one[k]; }
+    for (let p = 0; p < paths; p++) {
+      cycleTerms(K, seed, p, one);
+      for (let k = 1; k <= K; k++) terms[k * paths + p] = one[k];
+      if ((p + 1) % 250 === 0) yield setup * ((p + 1) / paths);
+    }
   }
-  const totalValues = new Float64Array(rows * paths), totalDividends = new Float64Array(rows * paths);
-  const values = new Float64Array(rows * paths);
-  const state = new Int32Array(4 * paths), spare = new Float64Array(paths), price = new Float64Array(paths), units = new Float64Array(paths), dividends = new Float64Array(paths);
+  yield setup;
   const tickers: McResult["tickers"] = [];
+  let done = 0;
   for (const ticker of input.tickers) {
     const model = tickerModel(ticker.mu, ticker.sigma);
-    const { drift, beta, noise } = model, saving = ticker.saving, yieldMonth = ticker.dividendYield / 12;
+    run.drift = model.drift; run.beta = model.beta; run.noise = model.noise; run.saving = ticker.saving; run.yieldMonth = ticker.dividendYield / 12;
     for (let p = 0; p < paths; p++) { sfcInit(seed, p, ticker.instrumentId, state, 4 * p); price[p] = ticker.price; units[p] = ticker.units; dividends[p] = 0; values[p] = ticker.units * ticker.price; totalValues[p] += values[p]; }
-    for (let k = 1; k <= K; k++) {
-      const row = k * paths, odd = (k & 1) === 1;
-      for (let p = 0; p < paths; p++) {
-        let z: number;
-        if (odd) {
-          // Draw the pair: the normal now, its twin kept for the next month.
-          const at = 4 * p;
-          let a = state[at], b = state[at + 1], c = state[at + 2], d = state[at + 3];
-          let t = (((a + b) | 0) + d) | 0;
-          d = (d + 1) | 0; a = b ^ (b >>> 9); b = (c + (c << 3)) | 0; c = (c << 21) | (c >>> 11); c = (c + t) | 0;
-          const u1 = 1 - (t >>> 0) / 4294967296;
-          t = (((a + b) | 0) + d) | 0;
-          d = (d + 1) | 0; a = b ^ (b >>> 9); b = (c + (c << 3)) | 0; c = (c << 21) | (c >>> 11); c = (c + t) | 0;
-          const u2 = (t >>> 0) / 4294967296;
-          state[at] = a; state[at + 1] = b; state[at + 2] = c; state[at + 3] = d;
-          const radius = Math.sqrt(-2 * Math.log(u1)), angle = 2 * Math.PI * u2;
-          spare[p] = radius * Math.sin(angle);
-          z = radius * Math.cos(angle);
-        } else z = spare[p];
-        const grown = price[p] * Math.exp(drift + beta * terms[row + p] + noise * z);
-        price[p] = grown;
-        dividends[p] += units[p] * grown * yieldMonth;
-        if (saving > 0) units[p] += saving / grown;
-        const value = units[p] * grown;
-        values[row + p] = value; totalValues[row + p] += value; totalDividends[row + p] += dividends[p];
-      }
+    const base = setup + tickerShare * done / count, span = tickerShare / count;
+    for (let k = 1; k <= K; k += monthsPerStep) {
+      const last = Math.min(K, k + monthsPerStep - 1);
+      advance(run, k, last);
+      yield base + span * 0.85 * (last / K);
     }
     tickers.push({ instrumentId: ticker.instrumentId, bands: readBands(values, rows, paths) });
+    done++;
+    yield setup + tickerShare * done / count;
   }
   const monthlySaving = input.tickers.reduce((sum, ticker) => sum + ticker.saving, 0);
   const paidIn = new Float64Array(rows), belowPaid = new Float64Array(rows), dividendsP50 = new Float64Array(rows);
   const middle = Math.floor((paths - 1) * 0.5), middles = [middle, Math.min(paths - 1, middle + 1)];
+  const final = setup + tickerShare;
   for (let k = 0; k < rows; k++) {
     paidIn[k] = input.invested + monthlySaving * k;
     let below = 0;
@@ -318,10 +355,28 @@ export function simulate(input: McInput): McResult {
     const row = totalDividends.subarray(k * paths, (k + 1) * paths);
     multiSelect(row, 0, paths - 1, middles, 0, 1);
     dividendsP50[k] = percentile(row, 0.5);
+    if ((k + 1) % 120 === 0) yield final + 0.03 * ((k + 1) / rows);
   }
   const finalTotals = Float64Array.from(totalValues.subarray(K * paths, (K + 1) * paths)).sort();
+  yield final + 0.03;
   const total = readBands(totalValues, rows, paths);
   return { months: K, paths, tickers, total, dividendsP50, paidIn, belowPaid, finalTotals };
+}
+
+/**
+ * Simulates every ticker over `paths` paths. The regime timeline of a path is keyed by (seed, path), each ticker's noise by (seed, path, instrumentId):
+ * adding or hiding a ticker never changes another ticker's paths. The total is summed path by path, then read as percentiles.
+ * Monthly log return r = ln(1+μ)/12 + β·c + s·ε, price × exp(r); savings buy units at that path's price; dividends are paid monthly at today's yield on the path's price, as `project` does.
+ * `onProgress` (optional) gets the progress fraction each time it has grown by `progressStep`; it never changes the result.
+ */
+export function simulate(input: McInput, onProgress?: (fraction: number) => void): McResult {
+  const steps = simulationSteps(input);
+  let reported = 0;
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+    if (onProgress && step.value - reported >= progressStep) { reported = step.value; onProgress(step.value); }
+  }
 }
 
 // ---- Parameter helpers (percent strings from/to the settings) ----

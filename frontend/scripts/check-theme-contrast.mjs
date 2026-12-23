@@ -55,6 +55,8 @@ export const rules = [
   // Monte Carlo fan: the median line and the paid-in line (the P25-P75 and P10-P90 bands are the median colour at low opacity behind them).
   ...["--fan-median", "--fan-paid"].map((s) => [s, ["--surface", "--surface-raised"], 3, "forecast Monte Carlo fan lines"]),
   ["--fan-paid", ["--fan-median"], 3, "paid-in line over the fan's median colour"],
+  // The simulation progress bar fills with the median colour over a --surface-sunken track bordered by --border-strong (3:1 on the surface, above).
+  ["--fan-median", ["--surface-sunken"], 3, "progress bar fill on its track"],
   ...["a", "b", "c", "d", "e"].map((s) => [`--div-ex-${s}`, ["--surface"], 3, "ex-date shade (full opacity)"]),
 ];
 

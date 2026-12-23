@@ -149,26 +149,58 @@ export function McParameters({ items, drafts, result, estimates, onChange, onRes
 
 // ---- Simulation hook ----
 
-type SimState = { status: "running" | "ready" | "error"; result: McResult | null; error: string };
+/** `computing`: a job is actually running (not only waiting out the pause before it); `progress` is its fraction 0..1. */
+type SimState = { status: "running" | "ready" | "error"; result: McResult | null; error: string; computing: boolean; progress: number };
 
-/** Runs the simulation for `key`'s input after a short pause (typing in a field re-runs it), in a worker. The previous result stays until the new one arrives. */
+/** Runs the simulation for `key`'s input after a short pause (typing in a field re-runs it), in a worker. The previous result stays until the new one arrives or the run fails. */
 function useSimulation(input: ReturnType<typeof mcInput>, key: string): SimState & { retry: () => void } {
   const latest = useRef(input);
   latest.current = input;
-  const [state, setState] = useState<SimState>({ status: "running", result: null, error: "" });
+  const [state, setState] = useState<SimState>({ status: "running", result: null, error: "", computing: false, progress: 0 });
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const next = latest.current;
-    if (!next) { setState({ status: "ready", result: null, error: "" }); return; }
-    setState(current => ({ ...current, status: "running", error: "" }));
+    if (!next) { setState({ status: "ready", result: null, error: "", computing: false, progress: 0 }); return; }
+    // A new run (or a restart after a cancel) starts again from 0.
+    setState(current => ({ ...current, status: "running", error: "", computing: false, progress: 0 }));
     let job: ReturnType<typeof runSimulation> | null = null;
     const timer = setTimeout(() => {
-      job = runSimulation(next);
-      job.promise.then(result => setState({ status: "ready", result, error: "" }), (e: Error) => setState({ status: "error", result: null, error: e.message }));
+      setState(current => ({ ...current, computing: true, progress: 0 }));
+      job = runSimulation(next, progress => setState(current => ({ ...current, progress })));
+      job.promise.then(result => setState({ status: "ready", result, error: "", computing: false, progress: 1 }), (e: Error) => setState({ status: "error", result: null, error: e.message, computing: false, progress: 0 }));
     }, 200);
     return () => { clearTimeout(timer); job?.cancel(); };
   }, [key, attempt]);
   return { ...state, retry: () => setAttempt(value => value + 1) };
+}
+
+/** The bar appears only once a computation has taken longer than `progressDelayMs`, then stays at least `progressMinMs` (so it never flickers); a failure hides it at once. A restart keeps it up. */
+export const progressDelayMs = 300;
+export const progressMinMs = 400;
+function useProgressVisible(computing: boolean, status: SimState["status"]): boolean {
+  const [visible, setVisible] = useState(false);
+  const shownAt = useRef(0);
+  useEffect(() => {
+    if (!computing || visible) return;
+    const timer = setTimeout(() => { shownAt.current = Date.now(); setVisible(true); }, progressDelayMs);
+    return () => clearTimeout(timer);
+  }, [computing, visible]);
+  useEffect(() => {
+    if (!visible || status === "running") return;
+    const wait = status === "error" ? 0 : Math.max(0, progressMinMs - (Date.now() - shownAt.current));
+    const timer = setTimeout(() => setVisible(false), wait);
+    return () => clearTimeout(timer);
+  }, [visible, status]);
+  return visible;
+}
+
+/** A determinate progress bar. The text is the visible label; the bar itself is the progressbar (its children are presentational), so only start and finish are announced, by the status line. */
+function Progress({ fraction }: { fraction: number }) {
+  const percent = Math.min(100, Math.max(0, Math.floor(fraction * 100)));
+  return <div className="forecast-mc-progress" data-testid="forecast-mc-progress" role="progressbar" aria-label="Simulation progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+    <p className="forecast-mc-progress-label">Simulating… <span data-testid="forecast-mc-progress-value">{percent} %</span></p>
+    <div className="forecast-mc-progress-track"><div className="forecast-mc-progress-fill" style={{ width: `${percent}%` }} /></div>
+  </div>;
 }
 
 // ---- Fan chart ----
@@ -355,6 +387,7 @@ export function McSection({ basis, savings, horizonYears, params, hidden, onTogg
   const allTickers = useMemo(() => mcInput({ items: basis.items, hidden: [], savings, params, invested: basis.invested, horizonYears })?.tickers.map(ticker => ({ id: ticker.instrumentId, name: names[ticker.instrumentId]?.name ?? String(ticker.instrumentId) })) ?? [], // eslint-disable-line react-hooks/exhaustive-deps
     [basis, JSON.stringify(savings), horizonYears, names]);
   const running = sim.status === "running";
+  const progressVisible = useProgressVisible(sim.computing, sim.status);
   const selectable = result?.tickers.map(ticker => ({ id: ticker.instrumentId, name: names[ticker.instrumentId]?.name ?? String(ticker.instrumentId) })) ?? [];
 
   if (!input) return <div className="forecast-mc" data-testid="forecast-mc">
@@ -376,12 +409,12 @@ export function McSection({ basis, savings, horizonYears, params, hidden, onTogg
     </div>
     {target.error && <small className="field-error" id="forecast-mc-target-error" role="alert">{target.error}</small>}
     {sim.status === "error" && <p className="field-error" role="alert" data-testid="forecast-mc-error">The simulation failed: {sim.error} <button type="button" data-testid="forecast-mc-retry" onClick={sim.retry}>Retry</button></p>}
+    {progressVisible && <Progress fraction={sim.progress} />}
     {result && <>
       {target.value !== null && <p id="forecast-mc-target-result" data-testid="forecast-mc-target-result">Chance to reach {eur(target.value)} by {dateLabel(dates[dates.length - 1])}: <strong>{formatChance(chanceAtLeast(result.finalTotals, target.value))}</strong></p>}
       <MemoFan result={result} dates={dates} selection={shownId} paid={paid} start={basis.asOf} allTickers={allTickers} hidden={hidden} onToggle={onToggle} />
       <Tiles result={result} dates={dates} target={target.value} />
       <McTable result={result} dates={dates} names={names} />
     </>}
-    {!result && !sim.error && running && <p className="hint" role="status">Simulating…</p>}
   </div>;
 }

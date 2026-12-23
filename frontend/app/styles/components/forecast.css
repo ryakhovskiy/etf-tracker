@@ -122,7 +122,15 @@ html[data-theme^="tech-"] .forecast-mc-head i { border-radius: 2px; }
 .forecast-mc-show select { width: 100%; }
 .forecast-mc-target input { width: 180px; text-align: right; }
 .forecast-mc-state { margin: 0; font-size: 13px; }
-.forecast-mc[aria-busy="true"] .chart-plot, .forecast-mc[aria-busy="true"] .forecast-tiles { opacity: 0.6; }
+/* While a re-run is going the previous result stays, dimmed, under the progress bar. */
+.forecast-mc[aria-busy="true"] .chart-plot, .forecast-mc[aria-busy="true"] .forecast-tiles, .forecast-mc[aria-busy="true"] .forecast-table-scroll { opacity: 0.6; }
+.forecast-mc-progress { display: grid; gap: 8px; padding: 14px 18px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
+.forecast-mc-progress-label { margin: 0; font-weight: 550; font-variant-numeric: tabular-nums; }
+.forecast-mc-progress-track { height: 12px; overflow: hidden; background: var(--surface-sunken); border: 1px solid var(--border-strong); border-radius: 999px; }
+html[data-theme^="tech-"] .forecast-mc-progress-track { border-radius: 2px; }
+.forecast-mc-progress-fill { height: 100%; background: var(--fan-median); }
+/* A determinate bar has no stripes; its width only eases when motion is welcome. */
+@media (prefers-reduced-motion: no-preference) { .forecast-mc-progress-fill { transition: width 0.15s linear; } }
 /* The key repeats the plot: median line, two bands (the median colour at low opacity), dashed paid-in line. */
 .forecast-mc-key { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
 .forecast-mc-key i { display: inline-block; width: 22px; height: 12px; margin-right: 6px; vertical-align: -1px; border-radius: 0; }
